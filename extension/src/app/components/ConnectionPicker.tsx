@@ -11,8 +11,10 @@ import {
   type ReactNode,
 } from "react";
 import {
+  compareConnections,
   compareGroups,
   connectionSubtitle,
+  listGroupOf,
   type SavedConnection,
 } from "../lib/connections";
 import { isDemo } from "../demo/demoDriver";
@@ -38,32 +40,53 @@ export function subtitleOf(c: SavedConnection): string {
     : connectionSubtitle(c) || c.driver;
 }
 
-/** Groups in display order (ungrouped, A-Z, Demo last), each sorted by last use then name. */
+/** Groups in display order (A-Z, Demo last; a connection with no group of its own is listed
+ *  under its engine), each in the order set in Settings. `driver` is set when every connection
+ *  in the group is one engine, for the header's badge. */
 export function groupConnections(
   conns: SavedConnection[],
   needle = "",
-): { group: string; conns: SavedConnection[] }[] {
+): { group: string; driver?: string; conns: SavedConnection[] }[] {
   const n = needle.trim().toLowerCase();
   const hits = conns
     .filter(
       (c) =>
         !n ||
-        `${c.name} ${subtitleOf(c)} ${c.driver} ${c.env} ${c.group ?? ""}`
+        `${c.name} ${subtitleOf(c)} ${c.driver} ${c.env} ${listGroupOf(c)}`
           .toLowerCase()
           .includes(n),
     )
-    .sort(
-      (a, b) =>
-        (b.lastUsedAt ?? 0) - (a.lastUsedAt ?? 0) ||
-        a.name.localeCompare(b.name),
-    );
-  const names = [...new Set(hits.map((c) => c.group ?? ""))].sort(
-    compareGroups,
+    .sort(compareConnections);
+  const names = [...new Set(hits.map(listGroupOf))].sort(compareGroups);
+  return names.map((group) => {
+    const cs = hits.filter((c) => listGroupOf(c) === group);
+    const drivers = new Set(cs.map((c) => (isDemo(c) ? "demo" : c.driver)));
+    return {
+      group,
+      driver: drivers.size === 1 ? [...drivers][0] : undefined,
+      conns: cs,
+    };
+  });
+}
+
+/** A group's header in a connection list: its name, with the engine's badge when the whole
+ *  group is one engine (the engine groups always are). */
+export function ConnGroupHeader({ group, driver, className = "cpick-group" }: { group: string; driver?: string; className?: string }) {
+  return (
+    <div className={className + " conn-group-head"} aria-hidden>
+      {driver && <EngineBadge driver={driver} demo={driver === "demo"} small />}
+      <span>{group}</span>
+    </div>
   );
-  return names.map((group) => ({
-    group,
-    conns: hits.filter((c) => (c.group ?? "") === group),
-  }));
+}
+
+/** Read-only, as a small lock (a word on every row drowned out what tells rows apart). */
+export function ReadOnlyMark() {
+  return (
+    <span className="romark" title="Read-only: writes are blocked" aria-label="read-only" role="img">
+      <Icon name="lock" className="ico sm" />
+    </span>
+  );
 }
 
 export function ConnectionPicker(props: {
@@ -115,8 +138,6 @@ export function ConnectionPicker(props: {
     ],
     [groups, actions],
   );
-  const showHeaders =
-    groups.length > 1 || (groups[0] && groups[0].group !== "");
 
   const openList = () => {
     if (open) return;
@@ -251,7 +272,7 @@ export function ConnectionPicker(props: {
             <Highlight text={subtitleOf(c)} needle={q.trim()} />
           </small>
         </span>
-        {c.readOnly && <span className="rotag">read-only</span>}
+        {c.readOnly && <ReadOnlyMark />}
         <span className="cpick-env" title={c.env}>
           <span className="envdot" aria-hidden />
           {!compact && c.env}
@@ -318,24 +339,14 @@ export function ConnectionPicker(props: {
             role="listbox"
             aria-label={props.label ?? "Connections"}
           >
-            {groups.map((g) =>
-              showHeaders ? (
-                <div
-                  key={g.group || "_"}
-                  role="group"
-                  aria-label={g.group || "Ungrouped"}
-                >
-                  <div className="cpick-group" aria-hidden>
-                    {g.group || "Ungrouped"}
-                  </div>
-                  {g.conns.map((c) =>
-                    optionRow({ kind: "conn", conn: c }, c.id),
-                  )}
-                </div>
-              ) : (
-                g.conns.map((c) => optionRow({ kind: "conn", conn: c }, c.id))
-              ),
-            )}
+            {groups.map((g) => (
+              <div key={g.group} role="group" aria-label={g.group}>
+                <ConnGroupHeader group={g.group} driver={g.driver} />
+                {g.conns.map((c) =>
+                  optionRow({ kind: "conn", conn: c }, c.id),
+                )}
+              </div>
+            ))}
             {groups.length === 0 && (
               <div className="cpick-empty">
                 No connection matches “{q.trim()}”.

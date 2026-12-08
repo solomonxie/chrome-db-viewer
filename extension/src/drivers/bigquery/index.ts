@@ -5,6 +5,8 @@
 //   location           job location, e.g. "US", "EU" (optional; BigQuery infers it otherwise)
 //   extraProjects      more projects for the tree and search, comma- or space-separated: projects
 //                      where only some datasets are shared with you aren't in projects.list
+//   allProjects        true: the tree and search list every project the account can see. Otherwise,
+//                      with projectId set, only projectId and extraProjects are shown
 //   auth               { method: GoogleAuthMethod, options: {...} }, see src/auth/google
 //   maximumBytesBilled cost guard per job, bytes (default DEFAULT_MAX_BYTES_BILLED)
 //   pricePerTiB        USD per TiB for estimates (default ON_DEMAND_USD_PER_TIB)
@@ -12,13 +14,14 @@
 // Statement.options: maximumBytesBilled (bytes; overrides the connection's, e.g. after "Run anyway"),
 //   timeoutMs, location.
 
+import { CatalogBuilder, type PackedCatalog } from "@core/catalog";
 import { createTokenProvider, type GoogleAuthDeps, type GoogleAuthMethod, type TokenProvider } from "../../auth/google";
 import { bigqueryDialect } from "@core/sql";
 import {
   DriverError,
   type ApplyResult,
+  type Cell,
   type Capabilities,
-  collect,
   type ConnectionConfig,
   type CostEstimate,
   type Driver,
@@ -47,6 +50,8 @@ const DEFAULT_PAGE_SIZE = 1000;
 const POLL_TIMEOUT_MS = 10_000;
 /** Projects the search catalog lists at the same time. */
 const CATALOG_PROJECTS_AT_ONCE = 6;
+/** How often a listing in progress hands over what it has so far. */
+const PROGRESS_EVERY_MS = 10_000;
 /** Datasets listed at once when a project's region view can't be read. */
 const DATASET_LIST_BATCH = 8;
 
@@ -262,7 +267,29 @@ export class BigQueryDriver implements Driver {
     return out;
   }
 
+  /** The projects named on the connection: the billing project, then options.extraProjects. */
+  private namedProjects(): string[] {
+    const extra = String(this.cfg?.options.extraProjects ?? "").split(/[\s,]+/).filter(Boolean);
+    return [...new Set([this.projectId, ...extra].filter(Boolean))];
+  }
+
+  /** With a billing project set, the tree shows only the named projects unless allProjects is on. */
+  private scoped(): boolean {
+    const all = this.cfg?.options.allProjects;
+    return !!this.cfg?.options.projectId && !(all === true || all === "true");
+  }
+
+  rootPath(): ObjectPath {
+    const named = this.namedProjects();
+    return this.scoped() && named.length === 1 ? [named[0]!] : [];
+  }
+
+  catalogScope(): string {
+    return this.scoped() ? "projects:" + this.namedProjects().join(",") : "all";
+  }
+
   private async listProjects(signal?: AbortSignal): Promise<ObjectNode[]> {
+    if (this.scoped()) return this.namedProjects().map((id): ObjectNode => ({ path: [id], name: id, type: "database", hasChildren: true }));
     type P = { projectReference: { projectId: string }; friendlyName?: string };
     const projects = await this.listPaged<P>("/projects", "projects", signal);
     const nodes: ObjectNode[] = projects.map((p) => {
@@ -311,7 +338,7 @@ export class BigQueryDriver implements Driver {
    * CATALOG_PROJECTS_AT_ONCE projects are listed at a time. What couldn't be listed comes back
    * as notes.
    */
-  async listAllObjects(signal?: AbortSignal): Promise<ObjectCatalog> {
+  async listAllObjects(signal?: AbortSignal, onProgress?: (partial: PackedCatalog) => void): Promise<ObjectCatalog> {
     const notes: string[] = [];
     const listed = await this.listProjects(signal).catch((e) => {
       if (signal?.aborted) throw e;
@@ -319,52 +346,65 @@ export class BigQueryDriver implements Driver {
       return [] as ObjectNode[];
     });
     const projects = [...new Set([this.projectId, ...listed.map((p) => p.name)])].filter(Boolean);
-
-    const regionTables = async (project: string, location: string): Promise<ObjectNode[]> => {
-      const view = bigqueryDialect.quoteIdent(`${project}.region-${location.toLowerCase()}.INFORMATION_SCHEMA.TABLES`);
-      const sql = `SELECT table_catalog, table_schema, table_name, table_type FROM ${view} ORDER BY table_schema, table_name`;
-      const { rows } = await collect(this.execute({ sql, pageSize: 10000, options: { location } }, signal));
-      return rows.map(([cat, ds, name, type]): ObjectNode => ({
-        path: [String(cat), String(ds), String(name)],
-        name: String(name),
-        type: tableType(String(type) === "BASE TABLE" ? "TABLE" : String(type).replace(/ /g, "_")),
-        hasChildren: false,
-        meta: `${cat}.${ds}`,
-      }));
+    // Everything goes straight into the packed list, a page of rows at a time: a project with
+    // millions of tables never exists as ObjectNodes (that crashed the tab at ~2.5M).
+    const out = new CatalogBuilder();
+    // What's listed so far, every few seconds, so a search works while the rest arrives.
+    let lastProgress = Date.now();
+    const progress = () => {
+      if (!onProgress || Date.now() - lastProgress < PROGRESS_EVERY_MS) return;
+      lastProgress = Date.now();
+      onProgress(out.snapshot());
     };
 
-    const perProject = await mapLimit(
-      projects,
-      CATALOG_PROJECTS_AT_ONCE,
-      async (project): Promise<ObjectNode[]> => {
-        type D = { datasetReference: { datasetId: string }; location?: string };
-        let datasets: D[];
-        try {
-          datasets = await this.listPaged<D>(`/projects/${enc(project)}/datasets`, "datasets", signal);
-        } catch (e) {
-          if (signal?.aborted) throw e;
-          notes.push(`${project}: couldn't list datasets (${shortError(e)})`);
-          return [];
+    /** Adds the region's tables a page at a time; answers how many it added before any failure. */
+    const regionTables = async (project: string, location: string, added: { n: number }): Promise<void> => {
+      const view = bigqueryDialect.quoteIdent(`${project}.region-${location.toLowerCase()}.INFORMATION_SCHEMA.TABLES`);
+      const sql = `SELECT table_catalog, table_schema, table_name, table_type FROM ${view} ORDER BY table_schema, table_name`;
+      // Each page goes into the packed list as it arrives. Holding a region's pages until it was
+      // fully read kept millions of rows as arrays of strings and crashed the tab.
+      for await (const page of this.execute({ sql, pageSize: 10000, options: { location } }, signal)) {
+        for (const [cat, ds, name, type] of page.rows as Cell[][]) {
+          out.addOne([String(cat), String(ds), String(name)], tableType(String(type) === "BASE TABLE" ? "TABLE" : String(type).replace(/ /g, "_")), false);
         }
-        const out: ObjectNode[] = datasets.map((d) => ({ path: [project, d.datasetReference.datasetId], name: d.datasetReference.datasetId, type: "dataset", hasChildren: true, meta: project }));
-        const locOf = (d: D) => d.location ?? this.loc() ?? "US";
-        const locations = [...new Set(datasets.map(locOf))];
-        const tables = await Promise.all(
-          locations.map((loc) =>
-            regionTables(project, loc).catch(async (e) => {
-              if (signal?.aborted) throw e;
-              // The region view needs project-wide rights; with only some datasets shared,
-              // list each dataset's tables instead (tables.list needs only dataset access).
-              const inRegion = datasets.filter((d) => locOf(d) === loc).map((d) => d.datasetReference.datasetId);
-              return this.datasetTables(project, inRegion, notes, signal);
-            }),
-          ),
-        );
-        return [...out, ...tables.flat()];
-      },
-    );
+        added.n += page.rows.length;
+        progress();
+      }
+    };
+
+    await mapLimit(projects, CATALOG_PROJECTS_AT_ONCE, async (project): Promise<void> => {
+      type D = { datasetReference: { datasetId: string }; location?: string };
+      let datasets: D[];
+      try {
+        datasets = await this.listPaged<D>(`/projects/${enc(project)}/datasets`, "datasets", signal);
+      } catch (e) {
+        if (signal?.aborted) throw e;
+        notes.push(`${project}: couldn't list datasets (${shortError(e)})`);
+        return;
+      }
+      for (const d of datasets) out.addOne([project, d.datasetReference.datasetId], "dataset", true);
+      const locOf = (d: D) => d.location ?? this.loc() ?? "US";
+      const locations = [...new Set(datasets.map(locOf))];
+      await Promise.all(
+        locations.map((loc) => {
+          const added = { n: 0 };
+          return regionTables(project, loc, added).catch(async (e) => {
+            if (signal?.aborted) throw e;
+            // Failed partway: keep what came (a fallback would list those tables twice).
+            if (added.n > 0) {
+              notes.push(`${project} (${loc}): listing stopped after ${added.n.toLocaleString()} tables (${shortError(e)})`);
+              return;
+            }
+            // The region view needs project-wide rights; with only some datasets shared,
+            // list each dataset's tables instead (tables.list needs only dataset access).
+            const inRegion = datasets.filter((d) => locOf(d) === loc).map((d) => d.datasetReference.datasetId);
+            out.add(await this.datasetTables(project, inRegion, notes, signal));
+          });
+        }),
+      );
+    });
     signal?.throwIfAborted();
-    return { objects: perProject.flat(), notes };
+    return { packed: out.build(), notes };
   }
 
   /** tables.list per dataset, a few at a time; datasets that fail are named in `notes`. */

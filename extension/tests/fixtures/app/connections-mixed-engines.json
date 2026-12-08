@@ -1,0 +1,7 @@
+[
+  { "id": "pg_ops", "name": "PG: Operational", "driver": "postgres", "env": "production", "readOnly": true, "createdAt": 1760000000000, "options": { "host": "localhost", "port": 5432, "database": "ops", "secretMode": "session" } },
+  { "id": "bq_prod", "name": "BigQuery: Prod", "driver": "bigquery", "env": "production", "readOnly": true, "createdAt": 1760000001000, "options": { "projectId": "acme-prod", "auth": { "method": "oauth", "options": {} } } },
+  { "id": "bq_adhoc", "name": "BigQuery: Adhoc", "driver": "bigquery", "env": "production", "readOnly": true, "createdAt": 1760000002000, "options": { "auth": { "method": "oauth", "options": {} } } },
+  { "id": "pg_auth", "name": "PG: Auth", "driver": "postgres", "env": "production", "readOnly": true, "createdAt": 1760000003000, "options": { "host": "localhost", "port": 5432, "database": "auth", "secretMode": "session" } },
+  { "id": "pg_shop", "name": "Shop orders", "driver": "postgres", "env": "staging", "readOnly": false, "group": "Shop", "createdAt": 1760000004000, "options": { "host": "orders.db.internal", "port": 5432, "database": "orders", "secretMode": "session" } }
+]

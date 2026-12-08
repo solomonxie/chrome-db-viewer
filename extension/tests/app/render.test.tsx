@@ -1,7 +1,7 @@
 // Smoke tests: the main screens render against the demo driver without throwing.
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, beforeAll, expect, test } from "vitest";
+import { afterEach, beforeAll, expect, test, vi } from "vitest";
 import { App } from "../../src/app/App";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -135,7 +135,10 @@ test("the SQL strip follows sorting and filtering", async () => {
   expect(sql()).not.toMatch(/ORDER BY|WHERE/);
 
   const header = [...host!.querySelectorAll<HTMLElement>(".vgrid .hc")].find((h) => h.textContent?.includes("status"))!;
+  // A header click opens its menu; Sort A → Z sorts.
   await act(async () => header.click());
+  const sortAz = [...host!.querySelectorAll<HTMLButtonElement>(".menu [role=menuitem]")].find((b) => b.firstChild?.textContent === "Sort A → Z")!;
+  await act(async () => sortAz.click());
   await until(() => /ORDER BY .*status.* ASC/.test(sql()));
 
   await act(async () => {
@@ -158,21 +161,78 @@ test("the SQL strip follows sorting and filtering", async () => {
   });
   await until(() => /WHERE .*status.*'paid'/.test(sql()));
   expect(sql()).toMatch(/ORDER BY/);
+
+  // ✕ hides the bar; the applied filter stays. Esc inside it hides it too.
+  await act(async () => host!.querySelector<HTMLButtonElement>("button[aria-label='Hide filters']")!.click());
+  expect(host!.querySelector(".frows")).toBeNull();
+  expect(sql()).toMatch(/WHERE .*status.*'paid'/);
+  await act(async () => {
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "f", metaKey: true, ctrlKey: true, bubbles: true }));
+  });
+  await until(() => !!host!.querySelector(".frows"));
+  await act(async () => host!.querySelector("input[aria-label='Value']")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+  expect(host!.querySelector(".frows")).toBeNull();
 });
 
-test("starring a table pins it under Favorites, and unstarring removes it", async () => {
+test("starring a table moves it out of the tree into Favorites at the top; unstarring puts it back", async () => {
   await render("#c_demo");
   await until(() => !!host!.querySelector(".tree")?.textContent?.includes("customers"));
   expect(host!.querySelector(".favorites")).toBeNull();
+  const inTree = () => [...host!.querySelectorAll<HTMLButtonElement>(".tree > .node")].find((b) => b.querySelector(".nm")?.textContent === "customers");
 
-  const row = [...host!.querySelectorAll<HTMLButtonElement>(".tree > .node")].find((b) => b.querySelector(".nm")?.textContent === "customers")!;
-  await act(async () => row.querySelector<HTMLElement>(".star")!.click());
+  await act(async () => inTree()!.querySelector<HTMLElement>(".star")!.click());
   await until(() => !!host!.querySelector(".favorites"));
-  expect(host!.querySelector(".favorites")!.textContent).toContain("customers");
-  expect(row.querySelector(".star")!.getAttribute("aria-pressed")).toBe("true");
+  const fav = host!.querySelector(".favorites .node")!;
+  expect(fav.querySelector(".nm")!.textContent).toBe("customers");
+  expect(fav.querySelector(".star")!.getAttribute("aria-pressed")).toBe("true");
+  expect(inTree()).toBeUndefined();
+  // Favorites sits above the tree.
+  expect(host!.querySelector(".tree")!.firstElementChild!.classList.contains("favorites")).toBe(true);
 
   await act(async () => host!.querySelector<HTMLElement>(".favorites .star")!.click());
   await until(() => !host!.querySelector(".favorites"));
+  expect(inTree()).toBeDefined();
+});
+
+test("a favorite opened before its folder has loaded queries schema.table, not schema.tables.table", async () => {
+  const { saveFavorites } = await import("../../src/app/lib/favorites");
+  const { DEMO_CONNECTION_ID } = await import("../../src/app/demo/demoDriver");
+  await saveFavorites(DEMO_CONNECTION_ID, [{ path: ["public", "tables", "orders"], name: "orders", type: "table" }]);
+  await render("#c_demo");
+  await until(() => !!host!.querySelector(".favorites .node"));
+  // The schema stays folded, so the tree has never seen the "tables" folder.
+  await act(async () => host!.querySelector<HTMLElement>(".favorites .node")!.click());
+  await until(() => !!host!.querySelector(".sentsql-code"));
+  expect(host!.querySelector(".sentsql-code")!.textContent).toMatch(/FROM "public"\."orders"/);
+  await until(() => host!.querySelectorAll(".vgrid .r").length > 0);
+  await saveFavorites(DEMO_CONNECTION_ID, []);
+});
+
+test("Value counts in a table count in the database once; reopening shows the kept counts until Refresh", async () => {
+  await render("#c_demo");
+  await until(() => !!host!.querySelector(".tree")?.textContent?.includes("orders"));
+  const node = [...host!.querySelectorAll<HTMLButtonElement>(".node")].find((b) => b.textContent?.includes("orders") && !b.textContent.includes("order_items"));
+  await act(async () => node!.click());
+  await until(() => host!.querySelectorAll(".vgrid .r").length > 0);
+  const { DemoDriver } = await import("../../src/app/demo/demoDriver");
+  const exec = vi.spyOn(DemoDriver.prototype, "execute");
+  const counts = async () => {
+    const header = [...host!.querySelectorAll<HTMLElement>(".vgrid .hc")].find((h) => h.textContent?.includes("status"))!;
+    await act(async () => header.click());
+    await act(async () => [...host!.querySelectorAll<HTMLButtonElement>(".menu [role=menuitem]")].find((b) => b.firstChild?.textContent === "Value counts")!.click());
+    await until(() => host!.querySelectorAll(".colstats-row").length > 0);
+  };
+  const groupBys = () => exec.mock.calls.filter(([s]) => /GROUP BY/.test(s.sql)).length;
+  await counts();
+  expect(groupBys()).toBe(1);
+  // (The demo's small SQL engine can't run the GROUP BY subquery, so it counts the loaded rows and says so.)
+  expect(host!.querySelector(".colstats-note")!.textContent).toMatch(/distinct in /);
+  await act(async () => host!.querySelector<HTMLButtonElement>(".colstats button[aria-label='Close']")!.click());
+  await counts();
+  expect(groupBys()).toBe(1);
+  await act(async () => host!.querySelector<HTMLButtonElement>("button[aria-label='Refresh counts']")!.click());
+  await until(() => groupBys() === 2);
+  exec.mockRestore();
 });
 
 test("a loading table shows Stop, and Stop cancels the query", async () => {
@@ -187,4 +247,37 @@ test("a loading table shows Stop, and Stop cancels the query", async () => {
   await act(async () => stop()!.click());
   await until(() => host!.textContent!.includes("Query cancelled"));
   expect(stop()).toBeUndefined();
+});
+
+test("Edit on the SQL strip edits and runs the SQL in this tab; Reset goes back", async () => {
+  await render("#c_demo");
+  await until(() => !!host!.querySelector(".tree")?.textContent?.includes("orders"));
+  const node = [...host!.querySelectorAll<HTMLButtonElement>(".node")].find((b) => b.textContent?.includes("orders") && !b.textContent.includes("order_items"));
+  await act(async () => node!.click());
+  await until(() => host!.querySelectorAll(".vgrid .r").length > 0);
+  const tabs = () => host!.querySelectorAll("[role='tab']").length;
+  const before = tabs();
+  const strip = () => host!.querySelector("[aria-label='SQL sent for this table']")!;
+  const button = (label: string) => [...strip().querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === label)!;
+  const generated = strip().querySelector(".sentsql-code")!.textContent!;
+
+  await act(async () => button("Edit").click());
+  const box = strip().querySelector<HTMLTextAreaElement>("textarea")!;
+  expect(box.value).toBe(generated);
+  // Whatever filter an earlier test left on the demo table, this SQL returns 3 rows.
+  const edited = 'SELECT * FROM "public"."orders" LIMIT 3';
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(box, edited);
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true })));
+  // Ran here: same tab count, the strip shows the edited SQL, and 3 rows come back.
+  await until(() => /^3 rows/.test(host!.querySelector(".count")?.textContent ?? ""));
+  expect(tabs()).toBe(before);
+  expect(strip().querySelector(".sentsql-code")!.textContent).toBe(edited);
+  expect(strip().textContent).toContain("SQL · edited");
+
+  await act(async () => button("Reset").click());
+  await until(() => strip().querySelector(".sentsql-code")!.textContent === generated);
+  expect(button("Reset")).toBeUndefined();
 });

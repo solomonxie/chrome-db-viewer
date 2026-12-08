@@ -14,6 +14,14 @@ test("tree lists schema, groups and tables", async () => {
   expect((await d.listObjects([])).map((n) => n.name)).toEqual(["public"]);
   const tables = await d.listObjects(["public", "tables"]);
   expect(tables.map((n) => n.name).sort()).toEqual(["customers", "order_items", "orders"]);
+  // Each group row shows how many it holds; an empty one can't be opened.
+  const groups = await d.listObjects(["public"]);
+  const views = (await d.listObjects(["public", "views"])).length;
+  expect(groups.map((g) => [g.name, g.meta, g.hasChildren])).toEqual([
+    ["Functions", "0", false],
+    ["Tables", "3", true],
+    ["Views", String(views), views > 0],
+  ]);
 });
 
 test("orders has an FK, jsonb, bool and timestamps", async () => {

@@ -1,6 +1,7 @@
 // @vitest-environment node
 // Runs the real @sqlite.org/sqlite-wasm build in Node, in-process (no worker), against
 // tests/fixtures/sqlite/shop.sqlite. The worker wrapper itself is browser-only.
+import { catalogObjects } from "@core/catalog";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import sqlite3InitModule from "@sqlite.org/sqlite-wasm";
@@ -184,7 +185,7 @@ test("hasStatement ignores trailing comments and semicolons", () => {
 
 test("listAllObjects: every table and view, with the tree's group paths", async () => {
   const { driver } = await open();
-  expect((await driver.listAllObjects!()).objects).toEqual([
+  expect(catalogObjects(await driver.listAllObjects!())).toEqual([
     { path: ["tables", "customers"], name: "customers", type: "table", hasChildren: false },
     { path: ["tables", "order_items"], name: "order_items", type: "table", hasChildren: false },
     { path: ["views", "order_totals"], name: "order_totals", type: "view", hasChildren: false },

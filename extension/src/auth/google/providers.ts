@@ -13,6 +13,7 @@ import {
   type AdcOptions,
   type AuthorizedUserCredentials,
   type ChromeProfileOptions,
+  type DevGcloudOptions,
   type GoogleAuthDeps,
   type IdentityApi,
   type ImpersonateOptions,
@@ -287,12 +288,27 @@ export function adcProvider(opts: AdcOptions, deps: GoogleAuthDeps = {}): Cachin
     if (creds.type === "service_account") return serviceAccountToken(checkServiceAccountKey(creds), scopes, deps, signal);
     if (creds.type === "authorized_user") {
       // gcloud's user credentials carry their own scopes; Google ignores a scope param here.
-      const body = await postForm(
-        deps,
-        GOOGLE_TOKEN_URL,
-        { grant_type: "refresh_token", refresh_token: creds.refresh_token, client_id: creds.client_id, client_secret: creds.client_secret },
-        signal,
-      );
+      let body: Record<string, unknown>;
+      try {
+        body = await postForm(
+          deps,
+          GOOGLE_TOKEN_URL,
+          { grant_type: "refresh_token", refresh_token: creds.refresh_token, client_id: creds.client_id, client_secret: creds.client_secret },
+          signal,
+        );
+      } catch (e) {
+        // Expired or revoked gcloud login, or a Workspace re-auth policy (invalid_rapt).
+        if (e instanceof AuthError && e.code === "invalid_grant") {
+          const why = String((e.detail as { error_description?: string } | undefined)?.error_description ?? "invalid_grant");
+          throw new AuthError(
+            `Your gcloud sign-in has expired or was revoked (Google said: ${why}). Run gcloud auth application-default login in Terminal, then Retry.` +
+              (opts.adcJson ? " This connection keeps a copy of the file, so also choose the new file in Edit connection." : ""),
+            "reauth",
+            e.detail,
+          );
+        }
+        throw e;
+      }
       return tokenFromResponse(body, now());
     }
     throw new AuthError(
@@ -345,4 +361,25 @@ export function accessTokenProvider(opts: AccessTokenOptions, deps: GoogleAuthDe
       return { token, expiresAt };
     },
   };
+}
+
+/** Where the local dev server (vite.config.ts) hands out the developer's gcloud access token. */
+export const DEV_GCLOUD_TOKEN_URL = "/__dev/gcloud-token";
+
+/**
+ * Local dev page only: asks the dev server, which runs `gcloud auth print-access-token` on this
+ * machine. Nothing is stored; the token is kept in memory until it nears expiry.
+ */
+export function devGcloudProvider(opts: DevGcloudOptions, deps: GoogleAuthDeps = {}): CachingTokenProvider {
+  return new CachingTokenProvider(async (signal) => {
+    let res: Response;
+    try {
+      res = await fetchFn(deps)(opts.url ?? DEV_GCLOUD_TOKEN_URL, { signal, cache: "no-store" });
+    } catch (e) {
+      throw new AuthError(`The dev server didn't answer for a gcloud token: ${(e as Error).message}`, "dev_server");
+    }
+    const body = (await res.json().catch(() => ({}))) as { token?: string; expiresAt?: number; error?: string };
+    if (!res.ok || !body.token) throw new AuthError(body.error ?? `gcloud token: HTTP ${res.status}`, "dev_gcloud");
+    return { token: body.token, expiresAt: body.expiresAt ?? (deps.now ?? Date.now)() + 50 * 60_000 };
+  }, deps.now);
 }

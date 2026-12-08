@@ -341,6 +341,19 @@ Notes:
   verification before public launch.
 - The project list comes from `bigquery/v2/projects`, so no extra Google API is needed.
 
+**When a sign-in stops working.** A connect that fails on its sign-in (an expired or revoked
+gcloud login, `invalid_grant`/`invalid_rapt`; a pasted token past its hour; a 401 from BigQuery;
+Chrome wanting a click before it lets dbui read the picked credentials file again; that file
+replaced on disk) shows **Sign in again to <name>** instead of a bare error
+(`src/app/lib/signIn.ts`). Its one main button fits the auth method: gcloud login → the command
+to run (`gcloud auth application-default login`, with Copy) and **Retry**; a file Chrome needs
+a click for → **Allow file access**; pasted token → **Paste a new token**; Google sign-in popup
+or Chrome account → **Sign in again**; key file → **Edit connection**. "What Google said" keeps
+the original message. Network errors and missing datasets are not sign-in problems and keep the
+normal error. A connect still going after 15 s says what it is waiting for (a sign-in window
+that may be behind this one, Chrome's file-access prompt, Google) and offers **Stop waiting**
+and **Edit connection**, so it never spins with no way out.
+
 ### 3.9 ClickHouse
 
 **Default: the HTTP interface, straight from the extension.** No runner and no SDK.
@@ -408,7 +421,7 @@ asks once per session to read them again.
 - Bigger files stay as a view over the file. Each sort or filter re-scans the file, with a
   progress bar and Stop.
 
-**Sorting:** clicking a column header sorts every sheet (asc, desc, off; ⇧-click adds a key):
+**Sorting:** the header menu's Sort A → Z / Z → A sorts every sheet (⇧-click on a header adds a key):
 the file's own sheet and filtered sheets in their `SELECT`, a Summary or SQL sheet by running
 its query as a subquery with an `ORDER BY` around it.
 
@@ -439,12 +452,18 @@ No other scheme becomes a link. Double-clicking a column's header edge fits the 
 longest value (up to 900px). The top bar wraps its buttons onto a second line when the window
 is narrow.
 
+**Result size cap:** a result grid (query results, each statement's tab, a table with "All
+rows") keeps at most 100,000 rows. At the cap dbui closes the driver's stream, which stops the
+query on the server, and the status line says "stopped at the first 100,000 rows; add a LIMIT
+or narrow the query". Without it, a query with no LIMIT streamed every row into the tab until
+Chrome killed it for memory ("Aw, Snap!"). BigQuery scripts are not capped yet.
+
 **Cell peek and cell box** (every result grid: file sheets, query results, tables, workflow
 previews).
 - **Keyboard:** the arrow keys, Home/End (⌘ for the first or last row) and PageUp/PageDown move
   the cell cursor; ⇧↑/⇧↓ extend the row selection.
-- **Peek:** when the cursor's value is cut off (long, multi-line or JSON), a single click or an
-  arrow key onto the cell shows the whole value over it, pretty-printed, up to 2,000 characters.
+- **Peek:** when the cursor's value is cut off (long, multi-line or JSON), an arrow key onto
+  the cell shows the whole value over it (a click only selects the cell), pretty-printed, up to 2,000 characters.
   It takes no focus and lets clicks through, so the keys keep moving the cursor. Esc hides it
   until the cursor moves.
 - **Box:** **Space**, **Enter** or a **double-click** opens the cell box over the cell, for
@@ -989,9 +1008,12 @@ itself dbui. All work happens in full-page tabs; the only other surface is the t
 There's no Chrome side panel.
 
 - **Toolbar icon**: opens a popup (`popup.html`, `src/popup/Popup.tsx`, 380px wide). It is
-  the only connection list: **there is no Home page.** Connections are grouped (ungrouped
-  first, named groups A–Z, Demo last), each sorted by last use, with a search box focused on
-  open. A row shows the engine badge, name, `host : database`, a read-only tag and the env dot.
+  the only connection list: **there is no Home page.** Connections are grouped A–Z, Demo last.
+  A connection with no group of its own is listed under its engine (PostgreSQL, BigQuery …), so
+  engines that share a badge colour (Postgres and BigQuery are both blue) don't mix; a group
+  that is all one engine shows that engine's small badge in its header. Read-only is a lock
+  icon, not a word on every row, so the rows' differences stand out. Inside a group they keep the order set in Settings ›
+  Connections, not last use, so a list you know doesn't reshuffle. A row shows the engine badge, name, `host : database` (BigQuery: the project), a lock when it's read-only and the env dot.
   Clicking a connection (or Enter) opens it in its tab (`#c_<id>`), records `lastUsedAt` and
   closes the popup.
   - **One tab per connection and per workflow** (and for Settings and the Workflows page):
@@ -1013,14 +1035,22 @@ There's no Chrome side panel.
     and its value copied), so the copy connects without asking. A password typed for one
     session only lives in the tab it was typed in and can't be copied; the popup says the copy
     will ask for it.
-  - **New connection** and **Edit** show the engine picker and the form inside the popup (460px
-    wide while open). A file field (DuckDB/SQLite file, a BigQuery key file) can't open a chooser
+  - **Edit** opens the connection's settings page in a tab (`#edit/<id>`) and closes the popup:
+    the full page has room for the form and its file pickers. **New connection** shows the engine
+    picker and the form inside the popup (460px wide while open). A file field (DuckDB/SQLite file, a BigQuery key file) can't open a chooser
     there, since Chrome closes the popup when it loses focus, so it offers **Choose in a tab…**,
     which continues in `#new/<engine>` or `#edit/<id>`.
   - Under the connections, a **Workflows** section like a connection group lists the 4 most
     recently changed workflows (step count, last run); clicking one opens `#workflow/<id>`. Its
     header has **All workflows ›** (**New or import ›** when there are none), which opens the
     `#workflows` page (§3.15), focusing an open one. Arrow keys and Enter stay on connections.
+  - **Order** (Settings › Connections): each group is listed with a drag handle and ↑/↓ on every
+    row. Moving one saves `order` 0, 1, 2 … on every connection in that group, so never-ordered
+    ones get a place too. Connections without an `order` (new ones) go after the ordered ones,
+    oldest first, then by name. The popup, the connection switcher and Settings all sort with
+    `compareConnections`. Moving a connection to another group drops its `order` (it goes to the
+    end there); a duplicate sits right after the original. Export leaves `order` out; a dev
+    connection keeps its order in IndexedDB, like its favorites.
   - The **Demo** group can be hidden: Settings › Connections › **Show the demo connection** (on
     by default, `chrome.storage.local["showDemo"]`). Hidden, it's left out of the popup and every
     connection picker; a `#c_demo` link still opens it.
@@ -1079,13 +1109,59 @@ There's no Chrome side panel.
     filter menu chooses which object types to show. A table's row count and star appear on hover
     and take no width otherwise, so long names use the whole row. Row counts are rough marks,
     not exact numbers: `<100`, `~450`, `~12k`, `~2.4M`, `~24M`, `~1.1B` (hover shows the full
-    estimate). Object counts on schemas and groups stay exact.
+    estimate). Object counts on schemas and groups stay exact. In Postgres each type group
+    (Tables, Views, Materialized views, Functions) shows its count, from one `pg_class`/`pg_proc`
+    query when the schema opens, and an empty group has no chevron.
     The fuzzy filter only sees loaded items, so the search also filters a saved list of every
-    object name in the connection (`Driver.listAllObjects`, IndexedDB `schemaCatalog`), locally
-    and at once as you type, with no database round trip. Matching tables, views and (BigQuery)
-    datasets that aren't loaded show under **In the database**, each with where it lives
-    (project.dataset, schema or database). A table hit opens like a tree node; a dataset hit
-    loads and expands its branch and clears the search. The list is listed again in the
+    object name in the connection (`Driver.listAllObjects`, IndexedDB `schemaCatalog`), locally,
+    with no database round trip. The list is **packed** (`src/core/catalog.ts`): each distinct
+    parent ("project.dataset") once, every name in one joined string, typed arrays for parent,
+    type and offsets, plus the normalized search text. 2.6M names take ~320 MB packed against
+    ~1.7 GB as ObjectNodes, which crashed the tab. It lives in a **worker**
+    (`src/app/store/catalogWorker.ts`), which loads and saves it and answers searches; the page
+    keeps only the count, the time it was listed and the ≤200 hits it shows (page heap ~20 MB at
+    2.6M names). BigQuery packs its listing a page (10,000 rows) at a time as it arrives (`CatalogBuilder`), so
+    no full object list exists even while listing. Holding a region's pages until it was fully
+    read crashed the tab on a real 2.5M-name account. Measured on that account: 2,542,191 names
+    listed in ~3 min, peak heap 455 MB, with the old code still climbing past 660 MB when stopped.
+    **Searching during the first listing:** every 10 s the driver hands over a snapshot of what
+    it has (`CatalogBuilder.snapshot()`, via `listAllObjects(signal, onProgress)`), which the
+    worker holds unsaved (`op: "partial"`). Searches run on it, and the foot says "Still listing ·
+    N names so far". A miss says "No match in the N names listed so far. Still listing…",
+    never "nothing matches". A refresh over a saved list keeps searching the saved one until the
+    new list is complete. Results for the text before stay dimmed with "searching…" until the
+    new ones arrive. Saved lists from before the packed form are
+    listed again. Once that list exists, a search shows
+    only its results, under **In the database**; the tree hides until the search is cleared.
+    Matching:
+    - Words split at spaces, any case, `-` and `_` alike (pasted UUIDs find underscored names).
+    - A word without dots must appear somewhere in the object's path (project, dataset, name).
+    - A dotted word (`events.<uuid>.pro`) reads left to right along the path: each part in the
+      same level as the part before or a deeper one, so `.pro` after a dataset id never matches
+      the project before it.
+    - Each match comes back once, at the shallowest place that holds every word: a project whose
+      name matches is one result (not each of its tables), a client UUID gives each dataset named
+      with it, a table name gives each copy. At most 200, and the list says when it stopped.
+    - When nothing contains the words as typed, letters in order within one name count instead
+      (as in the tree): `acme-adhoc` finds acme-bq-adhoc.
+    Results are grouped under a plain heading per project / dataset (parent faint, name in the
+    accent colour; long names wrap). A matched project lists its datasets, which expand in place;
+    a matched dataset lists its tables (first 50, then a count). Words are highlighted where they
+    match, `-`/`_` alike. Tables open like tree nodes; headings aren't clickable; the search stays
+    until Esc or ✕. Speed at 2.6M names, in the worker: 55–80 ms for a search, ~120 ms when nothing
+    matches, ~225 ms for the letters-in-order fallback (worked out once per distinct parent, then
+    only leftover letters per name). Typing never waits on it. Engines without a saved list keep the tree's filter.
+  - **Folder names in paths:** tree paths can hold folders that aren't SQL names (Postgres
+    `[schema, "tables", name]`, SQLite `["tables", name]`). Each driver says which parts are folders
+    (`Driver.groupIndexes`), so a table opened before the tree has loaded its folder (from
+    Favorites, a restored tab or a link) still queries `"schema"."name"`. The tree's own node types
+    are the fallback for drivers that don't say.
+  - **Favorites:** tables, views and other openable objects, and also databases / projects,
+    schemas and datasets, get a star (click it, or F on the focused row), in the tree and in the
+    search results. Starred items move out of the tree into a **Favorites** block at the top of
+    the Schema pane, as ordinary tree rows: a starred table opens, a starred project or dataset
+    expands in place. While anything is typed in the search box the Favorites block hides and
+    starred items show in their usual place, so the search finds them like anything else. The list is listed again in the
     background when the connection opens and the saved one is over an hour old (the old one
     answers meanwhile), and by **Refresh** under the hits, next to "N names · listed 5 min ago".
     Matching: the text splits into terms at spaces and dots, every term must appear in
@@ -1094,12 +1170,18 @@ There's no Chrome side panel.
     Listing per engine: BigQuery lists each visible project's datasets (billing project first,
     then the connection's **Other projects**, then the project list; all of them, 6 projects at a time), and runs one
     `region-<location>.INFORMATION_SCHEMA.TABLES` query per location the project's datasets use
-    (a normal query job under the cost guard; BigQuery bills a small minimum for each). That view needs project-wide rights; where it's denied (only some datasets shared with you), the project's datasets in that region are listed one by one with `tables.list` instead.
+    (a normal query job under the cost guard; BigQuery bills a small minimum for each). That view needs project-wide rights; where it's denied (only some datasets shared with you), the project's datasets in that region are listed one by one with `tables.list` instead. A region query that fails after some pages keeps what it got and adds a note ("listing stopped after N tables"), since the fallback would list those tables twice.
     Postgres `pg_class`, ClickHouse `system.tables`, DuckDB `duckdb_tables()`/`duckdb_views()`,
     SQLite `sqlite_schema`. Redis and data files have no list. Places the listing couldn't reach (a project it can't read) are skipped quietly; during a refresh an empty result says "No match in the saved names. Still refreshing…".
     BigQuery's project list leaves out projects where only some datasets are shared with you;
     the connection's **Other projects** field (`options.extraProjects`) adds them to the tree
-    and the list.
+    and the list. With a billing project set, the tree and the search show only that project
+    and the Other projects, and the project list isn't read at all; **Show all my projects**
+    (`options.allProjects`) lists every project the account can see. With no billing project,
+    every visible project is listed, as before. Scoped to a single project, the tree starts inside it
+    (`Driver.rootPath`), so datasets are the first level and a star on the project itself isn't
+    shown. The saved search list records which projects it covers (`Driver.catalogScope`), and
+    a list made for other projects is redone instead of searched.
     The loaded items and open branches are cached per connection (IndexedDB `schemaCache`), so
     reopening a connection shows the last list at once. The root and the open branches then
     reload in the background and replace what's cached; folded branches load fresh when opened.
@@ -1121,6 +1203,7 @@ There's no Chrome side panel.
   from the same tree the left pane lists (group nodes are skipped) and `describe`, cached per tab.
 - **Filter rows**, toggled with `⌘F`. Each row is `☑ [column ▾] [operator ▾] [value]` with `−`/`+`.
   - The checkbox turns that condition on or off without deleting it.
+  - **✕** at the end of the footer, or `Esc` inside the bar, hides it (as `⌘F` does). Applied conditions stay applied.
   - The column list starts with **Raw SQL**, for a free `WHERE` expression.
   - Operators: `=`, `≠`, `<`, `>`, `≤`, `≥`, `contains`, `starts with`, `in`, `between`, `is null`, `is not null`.
   - **Apply** runs one condition, **Apply All** (`⌘↵`) runs all of them joined with AND. The `▾` beside it switches to OR.
@@ -1128,12 +1211,21 @@ There's no Chrome side panel.
 - A shortcut hint line: `Show: ⌘F  Insert: ⌘I  Remove: ⌘⌫  Apply All: ⌘↵`. **Export** saves the current result as CSV, JSON or SQL.
 - **Grid:**
   - row numbers; the selected row is highlighted and the selected cell outlined
-  - sticky header; click a header to sort, drag its edge to resize, drag the header to reorder
+  - sticky header; drag its edge to resize, drag the header to reorder
+  - clicking a header opens its menu instead of sorting:
+    - **Sort A → Z / Z → A**, worded for the column type (1 → 9, oldest first, false first). It sorts by that column only, and the current direction is ticked.
+    - **Clear sort**.
+    - **Filter this column…** adds a condition on the column to the filter bar (a WHERE box in file sheets).
+    - **Value counts** lists each value with its count, its share and a bar, most common first (top 100, then "and N other values"). Clicking a value filters by it. The counts are kept per column, so reopening shows them at once with "N min ago". The panel's ↻ counts again, and so do a new filter or the tab's Refresh.
+    - **Copy column name** and **Fit width**.
+  - ⇧-click on a header still adds that column to the sort without opening the menu
+  - Table tabs count in the database: one `GROUP BY` over the rows the current filter matches. If the engine can't group the column (BigQuery STRUCT, ARRAY or JSON), the loaded rows are counted instead and the note says so. File sheets, query results and workflow steps always count their loaded rows.
   - the corner button resets column widths
 - **Foreign keys:** cells show a small **→**. Click it to open the referenced row (in the same tab;
   `⌥`-click opens a new tab), and **back** returns.
 - Bottom bar:
-  - **Data / Structure / Index** tabs, plus **+** for a new query tab
+  - **Data / Structure / Index** tabs (plus **Definition** on a view: its SQL from describe's
+    `ddl`, with Copy and Open in query tab), and **+** for a new query tab
   - "1 of 200 rows selected"
   - quick search in the loaded rows (🔍)
   - row-count options (⊜): page size 200, 500, 1000, or all
@@ -1224,6 +1316,25 @@ and across reloads. Don't change or remove it. Register the dev runner for that 
 **Uninstalling still clears Chrome's storage** for the extension, whatever the ID. That's why
 the automatic backup exists (§3.16): with the runner installed, reinstalling offers to restore
 from `~/Library/Application Support/dbui/backup.json`.
+
+**Local web page for development and automated testing.** `cd extension && npx vite`, then open
+`http://localhost:5173/app.html` (or `#c_demo` for the demo connection). It's the same app page
+as the extension. The parts that need `chrome.*` (popup, browser preview rules, the runner,
+Chrome sign-in) are off, but the demo driver, BigQuery over REST, files, DuckDB and SQLite all
+work. A browser-automation tool can drive this page, which it can't do for a
+`chrome-extension://` page. Two dev-only additions (`extension/dev/devServer.ts`, a Vite plugin
+with `apply: "serve"`, so never in the extension build):
+- `GET /__dev/connections` lists `extension/.dev/connections.json` (untracked, git-excluded: it
+  names real projects). Those connections (ids `dev_…`) appear in the app next to the saved ones.
+  Their favorites and last-used time are still stored in IndexedDB.
+- `GET /__dev/gcloud-token` runs `gcloud auth print-access-token` on this machine for the
+  `dev-gcloud` sign-in method. It answers only a `localhost` Host with `Sec-Fetch-Site`
+  same-origin or none, so another open site can't take the token. Nothing is written to disk,
+  and the page caches the token in memory for 50 minutes.
+
+Example `.dev/connections.json` entry:
+`{"id":"dev_bq","name":"BigQuery (gcloud)","driver":"bigquery","env":"dev","readOnly":true,
+"createdAt":0,"options":{"projectId":"my-project","auth":{"method":"dev-gcloud","options":{}}}}`
 
 ### 5.2 Runner: one click from the extension
 The runner is installed once, per macOS user, with no admin password and no brew.

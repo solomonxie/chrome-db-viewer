@@ -137,6 +137,11 @@ export class SqliteDriver implements Driver {
   }
 
 
+  /** Paths are [group, name]. */
+  groupIndexes(path: ObjectPath): number[] {
+    return path.length >= 2 && GROUPS.some((g) => g.label === path[0]) ? [0] : [];
+  }
+
   private tableName(path: ObjectPath): string {
     const name = path[path.length - 1];
     if (!name) throw new DriverError("Empty object path", "bad_path");

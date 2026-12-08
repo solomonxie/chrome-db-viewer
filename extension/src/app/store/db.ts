@@ -29,6 +29,9 @@ export interface SavedConnection extends ConnectionConfig {
   group?: string;
   createdAt: number;
   lastUsedAt?: number;
+  /** Place in its group, set in Settings › Connections (lower first). Unset: after the ordered
+   *  ones, oldest first. */
+  order?: number;
   /** Starred tables/views, shown at the top of the Items tree. */
   favorites?: FavoriteObject[];
   /** Set by a backup restore when the connection used a picked file (FileSystemFileHandle),
@@ -98,9 +101,12 @@ export interface SchemaCacheRow {
 /** Every object name in a connection, for the schema search (id = connection id). */
 export interface SchemaCatalogRow {
   id: string;
-  objects: import("@core/types").ObjectNode[];
+  /** Every object name, packed (src/core/catalog.ts). Rows saved before it (with `objects`) are listed again. */
+  packed: import("@core/catalog").PackedCatalog;
   notes: string[];
   at: number;
+  /** Driver.catalogScope() when listed (BigQuery: which projects). */
+  scope?: string;
 }
 
 /** A workflow's step results from its last runs (id = workflow id), kept until Clear result. */

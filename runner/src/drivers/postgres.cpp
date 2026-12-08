@@ -197,10 +197,24 @@ class PostgresDriver : public Driver {
     }
     const std::string& schema = parent[0];
     if (parent.size() == 1) {
+      // Each group's count, shown on its row like a schema's, so an empty one needn't be opened.
+      auto counts = query(R"(
+        select (select count(*) from pg_class c where c.relnamespace = n.oid and c.relkind in ('r','p','f'))::text,
+               (select count(*) from pg_class c where c.relnamespace = n.oid and c.relkind = 'v')::text,
+               (select count(*) from pg_class c where c.relnamespace = n.oid and c.relkind = 'm')::text,
+               (select count(*) from pg_proc p where p.pronamespace = n.oid and p.prokind in ('f','p'))::text
+        from pg_namespace n where n.nspname = $1)",
+                          {schema});
       static const std::pair<const char*, const char*> groups[] = {
           {"tables", "tables"}, {"views", "views"}, {"matviews", "materialized views"}, {"functions", "functions"}};
-      for (auto& [id, label] : groups) {
-        nodes.push_back({{"path", {schema, id}}, {"name", label}, {"type", "group"}, {"hasChildren", true}});
+      for (size_t i = 0; i < std::size(groups); ++i) {
+        auto& [id, label] = groups[i];
+        json node{{"path", {schema, id}}, {"name", label}, {"type", "group"}, {"hasChildren", true}};
+        if (!counts.empty() && counts[0][i]) {
+          node["meta"] = *counts[0][i];
+          node["hasChildren"] = *counts[0][i] != "0";
+        }
+        nodes.push_back(node);
       }
       return nodes;
     }

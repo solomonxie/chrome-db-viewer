@@ -21,11 +21,11 @@ test("every term must appear in parent.name", () => {
   expect(names("   ")).toEqual([]);
 });
 
-test("a UUID pasted with hyphens finds the dataset named with underscores, and its tables", () => {
-  expect(names("3f2b8c1d-9e4a-4b7f-a1c2-d5e6f7a8b9c0")).toEqual(["3f2b8c1d_9e4a_4b7f_a1c2_d5e6f7a8b9c0", "agg_daily__channel_metrics"]);
+test("a UUID pasted with hyphens finds the dataset named with underscores (its tables come with it)", () => {
+  expect(names("3f2b8c1d-9e4a-4b7f-a1c2-d5e6f7a8b9c0")).toEqual(["3f2b8c1d_9e4a_4b7f_a1c2_d5e6f7a8b9c0"]);
   expect(names("3f2b8c1d-9e4a-4b7f-a1c2-d5e6f7a8b9c0.agg_daily__channel_metrics")).toEqual(["agg_daily__channel_metrics"]);
 });
 
 test("the limit caps the hits", () => {
-  expect(searchCatalog(catalog, "acme", 2)).toHaveLength(2);
+  expect(searchCatalog(catalog, "a", 2)).toHaveLength(2);
 });

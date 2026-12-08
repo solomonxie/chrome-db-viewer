@@ -461,6 +461,12 @@ function SheetStack(props: { driver: Driver; table: string; name: string; size?:
             value={(r, c) => state.rows[r]?.[c] ?? null}
             sort={sheet.sort}
             onSort={(name, additive) => setStack((st) => [...st.slice(0, -1), { ...sheet, sort: cycleSort(sheet.sort ?? [], name, additive) } as Sheet])}
+            onSetSort={(name, dir) => setStack((st) => [...st.slice(0, -1), { ...sheet, sort: dir ? [{ column: name, dir }] : (sheet.sort ?? []).filter((x) => x.column !== name) } as Sheet])}
+            onFilterColumn={(name) => setFilter(`${driver.dialect.quoteIdent(name)} = ''`)}
+            onFilterValue={(name, v) => {
+              const base = sheet.kind === "source" ? sheet : stack[0]!;
+              push(filteredSheet(base, equalsCondition(name, v, driver.dialect), `${name} = ${v === null ? "NULL" : cellText(v)}`));
+            }}
             selection={selection}
             cursor={cursor}
             onSelection={(s, c) => {

@@ -124,12 +124,12 @@ test("lists every saved connection plus the demo, and clicking one opens it in a
 test("there is no search box; arrow keys and Enter open the highlighted connection", async () => {
   await mount();
   expect(host!.querySelector("input")).toBeNull();
-  // Ungrouped first, then "Shop" by last use: Local postgres, Orders prod, Events warehouse.
+  // Ungrouped first, then "Shop" (no order set, same age: by name): Local postgres, Events warehouse, Orders prod.
   await key("ArrowDown");
   await key("ArrowDown");
   await key("Enter");
   await until(() => done === 1);
-  expect(createTab).toHaveBeenCalledWith({ url: "chrome-extension://dbui/app.html#c_ch_events" });
+  expect(createTab).toHaveBeenCalledWith({ url: "chrome-extension://dbui/app.html#c_pg_orders" });
 });
 
 const rowOf = (name: string) => [...host!.querySelectorAll("[role=option]")].find((r) => r.querySelector(".cpick-name")?.textContent === name)!;
@@ -229,16 +229,13 @@ test("New connection shows the engine picker and form inside the popup and saves
   expect(host!.querySelector(".pop-note")!.textContent).toBe("Saved Logs");
 });
 
-test("Edit opens the connection's form in the popup; the demo has no actions", async () => {
+test("Edit opens the connection's settings page in a tab and closes the popup; the demo has no actions", async () => {
   await mount();
   expect(more("Demo database")).toBeNull();
   await click(more("Orders prod"));
   await click(button("Edit"));
-  expect(host!.querySelector(".inline-sheet h3")?.textContent).toContain("Edit Orders prod");
-  expect([...host!.querySelectorAll<HTMLInputElement>("input")].some((i) => i.value === "orders.db.internal")).toBe(true);
-  await click(button("Cancel"));
-  expect(names()).toContain("Orders prod");
-  expect(createTab).not.toHaveBeenCalled();
+  await until(() => done === 1);
+  expect(createTab).toHaveBeenCalledWith({ url: "chrome-extension://dbui/app.html#edit/pg_orders" });
 });
 
 test("Duplicate copies a remembered token and refresh token under the copy's own refs", async () => {

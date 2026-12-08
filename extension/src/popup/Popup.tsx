@@ -7,7 +7,7 @@
 // The footer has New connection and Settings; data files open passively (§3.12), so no button.
 
 import { useEffect, useMemo, useState } from "react";
-import { groupConnections, subtitleOf } from "../app/components/ConnectionPicker";
+import { ConnGroupHeader, groupConnections, ReadOnlyMark, subtitleOf } from "../app/components/ConnectionPicker";
 import { EngineBadge } from "../app/components/ui";
 import { ConnectionForm, EnginePicker } from "../app/conn/NewConnection";
 import type { DriverId } from "@core/types";
@@ -74,7 +74,6 @@ export function Popup(props: { onDone?: () => void }) {
 
   const groups = useMemo(() => groupConnections(conns ?? []), [conns]);
   const flat = groups.flatMap((g) => g.conns);
-  const showHeaders = groups.length > 1 || (groups[0] && groups[0].group !== "");
 
   const open = async (c: SavedConnection | undefined) => {
     if (!c) return;
@@ -94,7 +93,8 @@ export function Popup(props: { onDone?: () => void }) {
   };
   const moveToGroup = async (c: SavedConnection) => {
     const g = groupName.trim();
-    await saveConnection({ ...c, group: g || undefined });
+    // A new group puts it at the end of that group (its place was in the old one).
+    await saveConnection({ ...c, group: g || undefined, order: (g || undefined) === c.group ? c.order : undefined });
     setPanel(null);
     setNote(g ? `Moved ${c.name} to ${g}` : `${c.name} is ungrouped`);
     reload();
@@ -190,10 +190,7 @@ export function Popup(props: { onDone?: () => void }) {
     }
     return (
       <div className="pop-menu" role="menu" aria-label={`${c.name} actions`}>
-        {item("edit", "Edit", () => {
-          setPanel(null);
-          setSheet({ kind: "form", driver: c.driver, existing: c });
-        })}
+        {item("edit", "Edit", () => void app(`#edit/${encodeURIComponent(c.id)}`))}
         {item("copy", "Duplicate", () => void duplicate(c), { hint: "Copies the settings and the saved password" })}
         {item(
           "terminal",
@@ -260,7 +257,7 @@ export function Popup(props: { onDone?: () => void }) {
           <span className="cpick-name">{c.name}</span>
           <small>{subtitleOf(c)}</small>
         </span>
-        {c.readOnly && <span className="rotag">read-only</span>}
+        {c.readOnly && <ReadOnlyMark />}
         <span className="cpick-env" title={c.env}>
           <span className="envdot" aria-hidden />
         </span>
@@ -339,18 +336,12 @@ export function Popup(props: { onDone?: () => void }) {
     <div className="pop">
       <div className="pop-list">
         <div id="pop-list" role="listbox" aria-label="Connections">
-          {groups.map((g) =>
-            showHeaders ? (
-              <div key={g.group || "_"} role="group" aria-label={g.group || "Ungrouped"}>
-                <div className="cpick-group" aria-hidden>
-                  {g.group || "Ungrouped"}
-                </div>
-                {g.conns.map(row)}
-              </div>
-            ) : (
-              g.conns.map(row)
-            ),
-          )}
+          {groups.map((g) => (
+            <div key={g.group} role="group" aria-label={g.group}>
+              <ConnGroupHeader group={g.group} driver={g.driver} />
+              {g.conns.map(row)}
+            </div>
+          ))}
         </div>
         <div className="cpick-group pop-wf-head">
           <span>Workflows</span>

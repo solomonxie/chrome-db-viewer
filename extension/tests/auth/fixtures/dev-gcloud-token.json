@@ -1,0 +1,1 @@
+{ "ok": { "token": "ya29.dev-example-token", "expiresAt": 1900000000000 }, "fail": { "error": "gcloud: You do not currently have an active account selected. Run `gcloud auth login` in a terminal." } }

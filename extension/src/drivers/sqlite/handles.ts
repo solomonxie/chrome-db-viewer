@@ -38,7 +38,14 @@ export async function readHandleBytes(id: string): Promise<{ bytes: Uint8Array; 
     const state = await h.requestPermission?.({ mode: "read" });
     if (state !== "granted") throw new Error(`Read access to ${handle.name} was not granted`);
   }
-  const file = await handle.getFile();
+  let file: File;
+  try {
+    file = await handle.getFile();
+  } catch (e) {
+    // gcloud and editors may replace a file rather than rewrite it; the old handle then points nowhere.
+    if ((e as Error).name === "NotFoundError") throw new Error(`${handle.name} was moved or replaced on disk. Choose it again in Edit connection.`);
+    throw e;
+  }
   return { bytes: new Uint8Array(await file.arrayBuffer()), name: file.name };
 }
 

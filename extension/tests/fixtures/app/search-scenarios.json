@@ -1,0 +1,15 @@
+{
+  "catalog": [
+    { "path": ["events-prod", "production__11111111_2222_4333_8444_555555555555"], "name": "production__11111111_2222_4333_8444_555555555555", "type": "dataset", "hasChildren": true, "meta": "events-prod" },
+    { "path": ["events-prod", "labels__11111111_2222_4333_8444_555555555555"], "name": "labels__11111111_2222_4333_8444_555555555555", "type": "dataset", "hasChildren": true, "meta": "events-prod" },
+    { "path": ["events-prod", "production__aaaaaaaa_bbbb_4ccc_8ddd_eeeeeeeeeeee"], "name": "production__aaaaaaaa_bbbb_4ccc_8ddd_eeeeeeeeeeee", "type": "dataset", "hasChildren": true, "meta": "events-prod" },
+    { "path": ["events-prod", "client_wildcard_tables"], "name": "client_wildcard_tables", "type": "dataset", "hasChildren": true, "meta": "events-prod" },
+    { "path": ["acme-adhoc", "alex_scratch"], "name": "alex_scratch", "type": "dataset", "hasChildren": true, "meta": "acme-adhoc" },
+    { "path": ["events-prod", "production__11111111_2222_4333_8444_555555555555", "agg__order_metrics"], "name": "agg__order_metrics", "type": "table", "hasChildren": false, "meta": "events-prod.production__11111111_2222_4333_8444_555555555555" },
+    { "path": ["events-prod", "production__11111111_2222_4333_8444_555555555555", "agg_daily__channel_metrics"], "name": "agg_daily__channel_metrics", "type": "table", "hasChildren": false, "meta": "events-prod.production__11111111_2222_4333_8444_555555555555" },
+    { "path": ["events-prod", "labels__11111111_2222_4333_8444_555555555555", "production__labels_current"], "name": "production__labels_current", "type": "table", "hasChildren": false, "meta": "events-prod.labels__11111111_2222_4333_8444_555555555555" },
+    { "path": ["events-prod", "production__aaaaaaaa_bbbb_4ccc_8ddd_eeeeeeeeeeee", "agg_daily__channel_metrics"], "name": "agg_daily__channel_metrics", "type": "table", "hasChildren": false, "meta": "events-prod.production__aaaaaaaa_bbbb_4ccc_8ddd_eeeeeeeeeeee" },
+    { "path": ["events-prod", "client_wildcard_tables", "snapshot__client_metrics__11111111-2222-4333-8444-555555555555"], "name": "snapshot__client_metrics__11111111-2222-4333-8444-555555555555", "type": "table", "hasChildren": false, "meta": "events-prod.client_wildcard_tables" },
+    { "path": ["acme-adhoc", "alex_scratch", "tmp_orders"], "name": "tmp_orders", "type": "table", "hasChildren": false, "meta": "acme-adhoc.alex_scratch" }
+  ]
+}

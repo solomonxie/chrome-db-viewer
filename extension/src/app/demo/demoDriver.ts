@@ -251,10 +251,13 @@ export class DemoDriver implements Driver {
     }
     if (parent.length === 0) return [{ path: ["public"], name: "public", type: "schema", hasChildren: true }];
     if (parent.length === 1) {
+      const all = [...this.tables.values()].filter((t) => t.name !== this.fileName);
+      const nViews = all.filter((t) => t.view).length;
+      const nTables = all.length - nViews;
       return [
-        { path: ["public", "functions"], name: "Functions", type: "group", hasChildren: false },
-        { path: ["public", "tables"], name: "Tables", type: "group", hasChildren: true },
-        { path: ["public", "views"], name: "Views", type: "group", hasChildren: true },
+        { path: ["public", "functions"], name: "Functions", type: "group", hasChildren: false, meta: "0" },
+        { path: ["public", "tables"], name: "Tables", type: "group", hasChildren: nTables > 0, meta: String(nTables) },
+        { path: ["public", "views"], name: "Views", type: "group", hasChildren: nViews > 0, meta: String(nViews) },
       ];
     }
     if (parent.length === 2) {
@@ -270,6 +273,11 @@ export class DemoDriver implements Driver {
         }));
     }
     return [];
+  }
+
+  /** Paths are [schema, group, name]. */
+  groupIndexes(path: ObjectPath): number[] {
+    return !this.fileName && path.length >= 3 ? [1] : [];
   }
 
   async describe(path: ObjectPath, signal?: AbortSignal): Promise<TableSchema> {

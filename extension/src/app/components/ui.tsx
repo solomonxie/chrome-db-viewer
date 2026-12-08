@@ -221,10 +221,12 @@ export function CommandPalette(props: { commands: PaletteCommand[]; onClose: () 
  * fallback (demo, data files, unknown engines). `name`/`badge` cover engines that aren't
  * DriverIds yet, like the backlog entries in the new-connection picker.
  */
-export function EngineBadge({ driver, demo, large, name, badge, dim }: {
+export function EngineBadge({ driver, demo, large, small, name, badge, dim }: {
   driver: string;
   demo?: boolean;
   large?: boolean;
+  /** Header size (16px), e.g. next to a group's name. */
+  small?: boolean;
   name?: string;
   badge?: string;
   dim?: boolean;
@@ -232,7 +234,7 @@ export function EngineBadge({ driver, demo, large, name, badge, dim }: {
   const e = ENGINE[(demo ? "demo" : driver) as keyof typeof ENGINE];
   const label = name ?? e?.name ?? driver;
   const brand = demo ? undefined : BRAND_ICONS[driver];
-  const cls = "engine" + (large ? " lg" : "") + (brand ? " brand" : "") + (dim ? " dim" : "");
+  const cls = "engine" + (large ? " lg" : "") + (small ? " xs" : "") + (brand ? " brand" : "") + (dim ? " dim" : "");
   if (brand) {
     return (
       <span className={cls} title={label} aria-label={label} role="img" style={{ background: brand.bg, color: brand.fg }}>

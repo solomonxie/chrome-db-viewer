@@ -7,6 +7,7 @@ import {
   accessTokenProvider,
   adcProvider,
   chromeProfileProvider,
+  devGcloudProvider,
   impersonateProvider,
   serviceAccountProvider,
   webAuthProvider,
@@ -22,6 +23,8 @@ export {
   adcProvider,
   chromeIdentity,
   chromeProfileProvider,
+  DEV_GCLOUD_TOKEN_URL,
+  devGcloudProvider,
   impersonateProvider,
   pkcePair,
   serviceAccountProvider,
@@ -65,6 +68,8 @@ export function createTokenProvider<M extends GoogleAuthMethod>(
     }
     case "access-token":
       return accessTokenProvider(options as MethodOptions["access-token"], deps);
+    case "dev-gcloud":
+      return devGcloudProvider(options as MethodOptions["dev-gcloud"], deps);
     default:
       throw new AuthError(`Unknown Google auth method: ${String(method)}`, "bad_method");
   }

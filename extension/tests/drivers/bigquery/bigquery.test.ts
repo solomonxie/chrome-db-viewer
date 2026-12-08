@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { catalogObjects } from "@core/catalog";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, test, vi } from "vitest";
@@ -14,7 +15,8 @@ const cfg: ConnectionConfig = {
   driver: "bigquery",
   env: "dev",
   readOnly: true,
-  options: { projectId: "dbui-test", location: "US", maximumBytesBilled: "5000" },
+  // allProjects: these tests list every visible project; the scoped default has its own test.
+  options: { projectId: "dbui-test", location: "US", maximumBytesBilled: "5000", allProjects: true },
 };
 
 type Call = { method: string; url: URL; body: Record<string, unknown> | undefined };
@@ -225,7 +227,9 @@ function catalogRoutes(c: Call): string | { file: string; status: number } {
 
 test("listAllObjects: every project's datasets, and its tables from each region its datasets use", async () => {
   const { driver, calls } = await connected(catalogRoutes);
-  const { objects, notes } = await driver.listAllObjects!();
+  const r = await driver.listAllObjects!();
+  const objects = catalogObjects(r);
+  const notes = r.notes;
   expect(objects.map((n) => [n.type, n.path.join(".")])).toEqual([
     ["dataset", "dbui-test.shop"],
     ["dataset", "other-proj.web_v2__attribution"],
@@ -264,6 +268,32 @@ test("extraProjects: projects named on the connection show in the tree and get l
   expect(calls.filter((c) => c.url.pathname.endsWith("/datasets")).map((c) => c.url.pathname.split("/")[4])).toEqual(["dbui-test", "shared-proj", "other-proj"]);
 });
 
+test("with a billing project set, the tree and search show only it and the other projects named, without listing all", async () => {
+  const { fetch, calls } = stubFetch((c) => {
+    if (c.url.pathname.endsWith("/datasets")) return "datasets-list-catalog-us-eu.json";
+    return "catalog-tables-empty.json";
+  });
+  const driver = createDriver({ fetch, tokenProvider });
+  await driver.connect({ ...cfg, options: { ...cfg.options, allProjects: false, extraProjects: "shared-proj" } });
+  expect((await driver.listObjects([])).map((n) => n.name)).toEqual(["dbui-test", "shared-proj"]);
+  await driver.listAllObjects!();
+  expect(calls.some((c) => c.url.pathname.endsWith("/projects"))).toBe(false);
+  expect(calls.filter((c) => c.url.pathname.endsWith("/datasets")).map((c) => c.url.pathname.split("/")[4])).toEqual(["dbui-test", "shared-proj"]);
+  // Two projects: the tree starts at the top. The scope names them, so a saved list for others is redone.
+  expect(driver.rootPath!()).toEqual([]);
+  expect(driver.catalogScope!()).toBe("projects:dbui-test,shared-proj");
+});
+
+test("scoped to its one billing project, the tree starts inside it (datasets first)", async () => {
+  const { fetch } = stubFetch(() => "catalog-tables-empty.json");
+  const driver = createDriver({ fetch, tokenProvider });
+  await driver.connect({ ...cfg, options: { ...cfg.options, allProjects: false } });
+  expect(driver.rootPath!()).toEqual(["dbui-test"]);
+  await driver.connect(cfg); // allProjects: true
+  expect(driver.rootPath!()).toEqual([]);
+  expect(driver.catalogScope!()).toBe("all");
+});
+
 test("listAllObjects: with the region view denied (only datasets shared), each dataset's tables are listed instead", async () => {
   const { driver, calls } = await connected((c) => {
     const p = c.url.pathname;
@@ -272,7 +302,9 @@ test("listAllObjects: with the region view denied (only datasets shared), each d
     if (p.endsWith("/datasets/shop/tables")) return "tables-list.json";
     return { file: "error-access-denied.json", status: 403 };
   });
-  const { objects, notes } = await driver.listAllObjects!();
+  const r = await driver.listAllObjects!();
+  const objects = catalogObjects(r);
+  const notes = r.notes;
   expect(objects.filter((n) => n.type !== "dataset").map((n) => [n.type, n.path.join("."), n.meta])).toEqual([
     ["table", "dbui-test.shop.orders", "dbui-test.shop"],
     ["view", "dbui-test.shop.orders_v", "dbui-test.shop"],
@@ -304,7 +336,7 @@ test("listAllObjects: lists every project, however many (the 32nd here holds the
   });
   const driver = createDriver({ fetch: counting, tokenProvider });
   await driver.connect(cfg);
-  const { objects } = await driver.listAllObjects!();
+  const objects = catalogObjects(await driver.listAllObjects!());
   expect(objects.filter((n) => n.name === "agg_daily__channel_metrics").map((n) => n.meta)).toEqual([
     "events-prod.production__11111111_2222_4333_8444_555555555555",
     "events-prod.production__aaaaaaaa_bbbb_4ccc_8ddd_eeeeeeeeeeee",

@@ -9,6 +9,9 @@
     ],
     "[\"acme-warehouse\"]": [
       { "path": ["acme-warehouse", "3f2b8c1d_9e4a_4b7f_a1c2_d5e6f7a8b9c0"], "name": "3f2b8c1d_9e4a_4b7f_a1c2_d5e6f7a8b9c0", "type": "dataset", "hasChildren": true, "meta": "US" }
+    ],
+    "[\"acme-warehouse\",\"3f2b8c1d_9e4a_4b7f_a1c2_d5e6f7a8b9c0\"]": [
+      { "path": ["acme-warehouse", "3f2b8c1d_9e4a_4b7f_a1c2_d5e6f7a8b9c0", "agg_daily__channel_metrics"], "name": "agg_daily__channel_metrics", "type": "table", "hasChildren": false }
     ]
   },
   "catalog": [

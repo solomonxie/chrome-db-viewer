@@ -1,7 +1,9 @@
-// One table tab: filter rows, virtualised grid with pending edits, Data / Structure / Index.
+// One table tab: filter rows, virtualised grid with pending edits, Data / Structure / Index,
+// plus Definition for a view (its SQL, from the driver's describe: TableSchema.ddl).
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { Cell, Column, TableSchema } from "@core/types";
+import { collect, type Cell, type Column, type TableSchema } from "@core/types";
+import { countValues, STATS_TOP, type ColumnCounts } from "../components/ColumnStats";
 import { previewChangeSet } from "@core/sql";
 import { DataGrid, type GridCursor } from "../components/DataGrid";
 import { ContextMenu, type MenuItem } from "../components/ui";
@@ -32,7 +34,7 @@ export function TableView(props: {
   const { ctx, entry } = props;
   const [schema, setSchema] = useState<TableSchema | null>(null);
   const [schemaErr, setSchemaErr] = useState<string | null>(null);
-  const [view, setView] = useState<"data" | "structure" | "index">("data");
+  const [view, setView] = useState<"data" | "structure" | "index" | "definition">("data");
   const [pageSize, setPageSize] = useState<number>(200);
   const [page, setPage] = useState(0);
   const [selection, setSelection] = useState<Set<number>>(new Set());
@@ -88,12 +90,18 @@ export function TableView(props: {
     [tableName, where, entry.sort, pageSize, page, ctx.driver.dialect],
   );
 
+  // SQL typed into the strip (Edit) replaces the generated query in this tab until Reset or a
+  // change to the filter, sort or page brings the generated one back.
+  const [customSql, setCustomSql] = useState<string | null>(null);
+  useEffect(() => setCustomSql(null), [sql]);
+  const shownSql = customSql ?? sql;
+
   useEffect(() => {
     if (!schema) return;
     setSelection(new Set());
     setCursor(null);
-    void run(sql, { pageSize: pageSize || 2000 });
-  }, [schema, sql, run, props.reloadKey, pageSize]);
+    void run(shownSql, { pageSize: pageSize || 2000 });
+  }, [schema, shownSql, run, props.reloadKey, pageSize]);
 
   useEffect(() => setPage(0), [where, entry.sort, pageSize]);
 
@@ -208,6 +216,48 @@ export function TableView(props: {
     if (rows.length === 0) props.onEntry({ applied: [], filters: [newFilter(columns[0]?.name)], appliedJoiner: joiner });
     else props.onEntry({ applied: rows, appliedJoiner: joiner });
   };
+
+  /** Header menu "Filter this column…": a new condition on it, added to the ones there. */
+  const filterColumn = (name: string) => {
+    const kept = entry.filters.filter((f) => f.column !== "" && (f.value !== "" || f.op !== "="));
+    props.onEntry({ showFilters: true, filters: [...kept, newFilter(name)] });
+  };
+
+  const filterValue = (name: string, v: Cell) => {
+    const f = newFilter(name, v === null ? "is_null" : "=", cellText(v));
+    props.onEntry({ showFilters: true, filters: [f], applied: [f] });
+  };
+
+  // The loaded rows, for counting where the database can't; a ref so paging keeps cached counts.
+  const loaded = useRef({ rows: state.rows, columns });
+  loaded.current = { rows: state.rows, columns };
+  // Value counts in the database, over the rows the current filter matches. Falls back to the
+  // loaded rows where the engine can't group the column (BigQuery STRUCT/ARRAY/JSON).
+  const columnStats = useCallback(
+    async (name: string, signal: AbortSignal): Promise<ColumnCounts> => {
+      const d = ctx.driver.dialect;
+      const col = d.quoteIdent(name);
+      const sql =
+        `SELECT v, n, SUM(n) OVER () AS total, COUNT(*) OVER () AS kinds FROM ` +
+        `(SELECT ${col} AS v, COUNT(*) AS n FROM ${tableName}${where ? ` WHERE ${where}` : ""} GROUP BY ${col}) AS g ` +
+        `ORDER BY n DESC LIMIT ${STATS_TOP}`;
+      try {
+        const { rows } = await collect(ctx.driver.execute({ sql, pageSize: STATS_TOP }, signal));
+        const total = Number(rows[0]?.[2] ?? 0);
+        const scope = `all ${total.toLocaleString("en-US")} rows${where ? " matching the filter" : ""}`;
+        return { values: rows.map((r) => ({ value: r[0] ?? null, count: Number(r[1]) })), total, distinct: Number(rows[0]?.[3] ?? 0), scope };
+      } catch (e) {
+        if (signal.aborted) throw e;
+        const { rows: got, columns: cols } = loaded.current;
+        const ci = cols.findIndex((c) => c.name === name);
+        const local = countValues(got.length, (r) => got[r]?.[ci] ?? null);
+        return { ...local, scope: `${local.scope} (the database couldn't group this column: ${(e as Error).message.slice(0, 120)})` };
+      }
+    },
+    // reloadKey: Refresh on the tab counts again; a new filter does too (where).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [ctx.driver, tableName, where, props.reloadKey],
+  );
 
   const toggleFilters = () => {
     if (!entry.showFilters && entry.filters.length === 0) {
@@ -334,6 +384,7 @@ export function TableView(props: {
           onChange={(filters, joiner) => props.onEntry({ filters, joiner })}
           onApply={applyFilters}
           onShowSql={() => props.onOpenSql(sql, `${entry.path.at(-1)} query`)}
+          onClose={() => props.onEntry({ showFilters: false })}
         />
       )}
       {view === "data" && (
@@ -363,7 +414,15 @@ export function TableView(props: {
           {editReason && <span className="faint" style={{ fontSize: 13 }}>{editReason}</span>}
         </div>
       )}
-      {view === "data" && <SentSql sql={sql} onOpen={() => props.onOpenSql(sql, `${entry.path.at(-1)} query`)} />}
+      {view === "data" && (
+        <SentSql
+          sql={shownSql}
+          custom={customSql !== null}
+          onRun={(text) => setCustomSql(text.trim() && text.trim() !== sql ? text : null)}
+          onReset={() => setCustomSql(null)}
+          onOpenTab={() => props.onOpenSql(shownSql, `${entry.path.at(-1)} query`)}
+        />
+      )}
       {state.running && <div className="loading-bar" />}
       {view === "data" && (
         <>
@@ -383,6 +442,10 @@ export function TableView(props: {
             }}
             selection={selection}
             cursor={cursor}
+            onSetSort={(name, dir) => props.onEntry({ sort: dir ? [{ column: name, dir }] : entry.sort.filter((s) => s.column !== name) })}
+            onFilterColumn={filterColumn}
+            onFilterValue={filterValue}
+            columnStats={columnStats}
             onSelection={(s, c) => {
               setSelection(s);
               setCursor(c);
@@ -398,9 +461,17 @@ export function TableView(props: {
       )}
       {view === "structure" && <Structure schema={schema} error={schemaErr} />}
       {view === "index" && <Indexes schema={schema} />}
+      {view === "definition" && (
+        <Definition
+          schema={schema}
+          error={schemaErr}
+          onCopy={(sql) => void navigator.clipboard?.writeText(sql).then(() => ctx.toast("Copied the view definition"))}
+          onOpen={(sql) => props.onOpenSql(sql, `${entry.path.at(-1)} definition`)}
+        />
+      )}
       <div className="foot">
         <span className="seg" role="tablist">
-          {(["data", "structure", "index"] as const).map((v) => (
+          {(isView ? (["data", "structure", "index", "definition"] as const) : (["data", "structure", "index"] as const)).map((v) => (
             <button key={v} aria-pressed={view === v} onClick={() => setView(v)} role="tab">
               {v[0]!.toUpperCase() + v.slice(1)}
             </button>
@@ -414,6 +485,7 @@ export function TableView(props: {
           {fmtInt(total)} row{total === 1 ? "" : "s"}
           {selection.size > 0 ? " selected" : ""}
           {state.summary && ` · ${fmtMs(state.summary.ms)}`}
+          {state.summary?.message && ` · ${state.summary.message}`}
           {state.running && " · loading…"}
         </span>
         {state.running && (
@@ -511,6 +583,30 @@ function Structure({ schema, error }: { schema: TableSchema | null; error: strin
   );
 }
 
+/** A view's SQL (TableSchema.ddl), with Copy and Open in a query tab. */
+export function Definition(props: { schema: TableSchema | null; error: string | null; onCopy: (sql: string) => void; onOpen: (sql: string) => void }) {
+  if (props.error) return <div className="err" style={{ margin: 12 }}>{props.error}</div>;
+  if (!props.schema) return <div className="empty">Loading…</div>;
+  const sql = props.schema.ddl?.trim();
+  if (!sql) return <div className="empty">This database didn't return the view's definition.</div>;
+  return (
+    <div className="scroll">
+      <div>
+        <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+          <h3 style={{ marginRight: "auto" }}>View definition</h3>
+          <button className="btn sm" onClick={() => props.onCopy(sql)}>
+            Copy
+          </button>
+          <button className="btn sm" onClick={() => props.onOpen(sql)}>
+            Open in query tab
+          </button>
+        </div>
+        <pre className="code" aria-label="View definition">{sql}</pre>
+      </div>
+    </div>
+  );
+}
+
 function FragmentKV({ k, v }: { k: string; v: string }) {
   return (
     <>
@@ -554,10 +650,15 @@ function Indexes({ schema }: { schema: TableSchema | null }) {
 }
 
 /** The exact statement sent for this grid. It is rebuilt from filters, sort and page, so it updates as they change. */
-function SentSql({ sql, onOpen }: { sql: string; onOpen: () => void }) {
+/**
+ * The SQL this table tab ran. Edit turns it into a text box in place: ⌘↵ (or Run) runs it here,
+ * Esc cancels. Edited SQL stays until Reset, or until the filter, sort or page changes.
+ */
+function SentSql(props: { sql: string; custom: boolean; onRun: (sql: string) => void; onReset: () => void; onOpenTab: () => void }) {
   const [copied, setCopied] = useState(false);
+  const [draft, setDraft] = useState<string | null>(null);
   const copy = () => {
-    void navigator.clipboard?.writeText(sql).then(
+    void navigator.clipboard?.writeText(props.sql).then(
       () => {
         setCopied(true);
         setTimeout(() => setCopied(false), 1200);
@@ -565,12 +666,58 @@ function SentSql({ sql, onOpen }: { sql: string; onOpen: () => void }) {
       () => {},
     );
   };
+  const runDraft = () => {
+    if (draft === null) return;
+    props.onRun(draft);
+    setDraft(null);
+  };
+  if (draft !== null) {
+    return (
+      <div className="sentsql editing" aria-label="SQL sent for this table">
+        <span className="sentsql-label">SQL</span>
+        <textarea
+          className="sentsql-edit mono"
+          aria-label="Edit SQL"
+          value={draft}
+          autoFocus
+          spellCheck={false}
+          rows={Math.min(8, Math.max(2, draft.split("\n").length))}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+              e.preventDefault();
+              runDraft();
+            } else if (e.key === "Escape") {
+              e.preventDefault();
+              setDraft(null);
+            }
+          }}
+        />
+        <button className="btn primary" onClick={runDraft} title="Run it in this tab (⌘↵)">
+          Run
+        </button>
+        <button className="btn" onClick={() => setDraft(null)} title="Cancel (Esc)">
+          Cancel
+        </button>
+      </div>
+    );
+  }
   return (
     <div className="sentsql" aria-label="SQL sent for this table">
-      <span className="sentsql-label">SQL</span>
-      <code className="sentsql-code" title={sql}>{sql}</code>
+      <span className="sentsql-label">{props.custom ? "SQL · edited" : "SQL"}</span>
+      <code className="sentsql-code" title={props.sql}>{props.sql}</code>
       <button className="btn" onClick={copy}>{copied ? "Copied" : "Copy"}</button>
-      <button className="btn" onClick={onOpen} title="Open in a query tab">Edit</button>
+      <button className="btn" onClick={() => setDraft(props.sql)} title="Edit and run it in this tab">
+        Edit
+      </button>
+      {props.custom && (
+        <button className="btn" onClick={props.onReset} title="Back to the table's own query">
+          Reset
+        </button>
+      )}
+      <button className="btn icon ghost" onClick={props.onOpenTab} title="Open in a new query tab" aria-label="Open in a new query tab">
+        <Icon name="plus" />
+      </button>
     </div>
   );
 }

@@ -118,6 +118,16 @@ test("adc: authorized_user refresh-token flow", async () => {
   });
 });
 
+test("adc: an expired gcloud login says to run gcloud auth application-default login", async () => {
+  const fetch = vi.fn(async () => jsonResponse(fx("invalid-grant-response.json"), 400));
+  const provider = createTokenProvider("adc", { adcFileHandleId: "h" }, { fetch, readFile: async () => fx("adc-authorized-user.json") });
+  const err = await provider.getToken().catch((e: unknown) => e as AuthError);
+  expect(err).toMatchObject({ name: "AuthError", code: "reauth" });
+  expect((err as Error).message).toContain("Token has been expired or revoked.");
+  expect((err as Error).message).toContain("gcloud auth application-default login");
+  expect((err as Error).message).not.toContain("choose the new file");
+});
+
 test("adc: a service_account file uses the JWT flow", async () => {
   const fetch = vi.fn(async (_u: string | URL | Request, _i?: RequestInit) => jsonResponse(fx("token-response.json")));
   const provider = createTokenProvider("adc", { adcFileHandleId: "h" }, { fetch, readFile: async () => saKeyJson() });

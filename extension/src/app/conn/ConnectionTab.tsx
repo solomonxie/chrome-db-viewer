@@ -11,6 +11,7 @@ import { ENGINE, ENV_VAR } from "../lib/format";
 import { ALT, MOD, useKeys } from "../lib/keys";
 import { closeThisTab, navigate } from "../lib/route";
 import { classifyRunnerError, runnerDrivers, type RunnerStatus } from "../lib/runner";
+import { authMethodOf, isSignInError, signInFix } from "../lib/signIn";
 import * as db from "../store/db";
 import { secretStore, sessionSecrets } from "../store/secrets";
 import { CommandPalette, Modal, useToast, type PaletteCommand, type Toast } from "../components/ui";
@@ -35,7 +36,9 @@ type Phase =
   | { kind: "loading" }
   | { kind: "missing" }
   | { kind: "password"; cfg: SavedConnection; error?: string }
-  | { kind: "connecting"; cfg: SavedConnection }
+  | { kind: "connecting"; cfg: SavedConnection; abort: AbortController }
+  /** The sign-in is the problem (expired, revoked, file gone): say so and offer that method's fix. */
+  | { kind: "signin"; cfg: SavedConnection; message: string }
   | { kind: "runner"; cfg: SavedConnection; status: RunnerStatus }
   | { kind: "error"; cfg: SavedConnection; message: string }
   | { kind: "ready"; cfg: SavedConnection; driver: Driver; caps: Capabilities; version?: string };
@@ -72,7 +75,8 @@ export function ConnectionTab({ connectionId }: { connectionId: string }) {
   const toast = useToast();
 
   const connect = useCallback(async (cfg: SavedConnection, secret: string | null) => {
-    setPhase({ kind: "connecting", cfg });
+    const abort = new AbortController();
+    setPhase({ kind: "connecting", cfg, abort });
     let driver: Driver;
     try {
       driver = await openDriver(cfg);
@@ -81,11 +85,18 @@ export function ConnectionTab({ connectionId }: { connectionId: string }) {
       return;
     }
     try {
-      const r = await driver.connect(withSecret(cfg, secret));
+      const r = await driver.connect(withSecret(cfg, secret), abort.signal);
+      if (abort.signal.aborted) return;
       setPhase({ kind: "ready", cfg, driver, caps: driver.capabilities(), version: r.serverVersion });
     } catch (e) {
+      if (abort.signal.aborted) {
+        setPhase({ kind: "error", cfg, message: "Stopped waiting. Nothing was changed; Retry to connect again." });
+        return;
+      }
       const msg = (e as Error).message;
-      if (runnerDrivers.has(cfg.driver) && /native messaging host|not found|exited/i.test(msg)) {
+      if (cfg.driver === "bigquery" && isSignInError(e)) {
+        setPhase({ kind: "signin", cfg, message: msg });
+      } else if (runnerDrivers.has(cfg.driver) && /native messaging host|not found|exited/i.test(msg)) {
         setPhase({ kind: "runner", cfg, status: classifyRunnerError(msg) });
       } else if (needsSecret(cfg) && /auth|password|denied|credential/i.test(msg)) {
         setPhase({ kind: "password", cfg, error: msg });
@@ -151,13 +162,19 @@ export function ConnectionTab({ connectionId }: { connectionId: string }) {
         />
       );
     case "connecting":
+      return <Connecting cfg={phase.cfg} onStop={() => phase.abort.abort()} />;
+    case "signin":
       return (
-        <Centered>
-          <div className="loading-bar" style={{ width: 200 }} />
-          <p>
-            Connecting to <b>{phase.cfg.name}</b>…
-          </p>
-        </Centered>
+        <SignInProblem
+          cfg={phase.cfg}
+          message={phase.message}
+          onRetry={async () => {
+            const secret = await resolveSecret(phase.cfg);
+            if (needsSecret(phase.cfg) && secret === null) setPhase({ kind: "password", cfg: phase.cfg });
+            else void connect(phase.cfg, secret);
+          }}
+          onPaste={() => setPhase({ kind: "password", cfg: phase.cfg, error: phase.message })}
+        />
       );
     case "runner":
       return (
@@ -205,6 +222,109 @@ export function ConnectionTab({ connectionId }: { connectionId: string }) {
     case "ready":
       return <Workspace cfg={phase.cfg} driver={phase.driver} caps={phase.caps} version={phase.version} toast={toast} onCfg={(cfg) => setPhase({ ...phase, cfg })} />;
   }
+}
+
+/** How long a connect may take before the tab says what it's waiting for and offers a way out. */
+export const SLOW_CONNECT_MS = 15_000;
+
+function Connecting({ cfg, onStop }: { cfg: SavedConnection; onStop: () => void }) {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setSlow(true), SLOW_CONNECT_MS);
+    return () => clearTimeout(t);
+  }, []);
+  const method = cfg.driver === "bigquery" ? authMethodOf(cfg) : "";
+  const waitingFor =
+    method === "web-auth" || method === "chrome-profile" || method === "impersonate"
+      ? "a Google sign-in window. It may be behind this window; finish or close it there."
+      : method === "adc" || method === "service-account"
+        ? "Chrome to let dbui read the credentials file again, or for Google to answer. If Chrome asked about file access, allow it."
+        : cfg.driver === "bigquery"
+          ? "Google to answer."
+          : "the database to answer.";
+  return (
+    <Centered>
+      <div className="loading-bar" style={{ width: 200 }} />
+      <p>
+        Connecting to <b>{cfg.name}</b>…
+      </p>
+      {slow && (
+        <div className="connect-slow" role="status">
+          <p>Still waiting for {waitingFor}</p>
+          <div style={{ display: "flex", gap: 8, justifyContent: "center" }}>
+            <button className="btn" onClick={onStop}>
+              Stop waiting
+            </button>
+            <button className="btn ghost" onClick={() => navigate({ name: "connection-editor", connectionId: cfg.id }, { newTab: true })}>
+              Edit connection
+            </button>
+          </div>
+        </div>
+      )}
+    </Centered>
+  );
+}
+
+/** A BigQuery sign-in that expired or was revoked: what happened, and the one step that fixes it. */
+function SignInProblem(props: { cfg: SavedConnection; message: string; onRetry: () => void; onPaste: () => void }) {
+  const fix = signInFix(props.cfg, props.message);
+  const [copied, setCopied] = useState(false);
+  const edit = () => navigate({ name: "connection-editor", connectionId: props.cfg.id }, { newTab: true });
+  return (
+    <Centered>
+      <div className="signin-card" role="alert">
+        <h3 style={{ margin: 0 }}>{fix.kind === "grant" ? `Allow ${props.cfg.name} to read its credentials` : `Sign in again to ${props.cfg.name}`}</h3>
+        {fix.kind !== "grant" && <p style={{ margin: 0 }}>Its Google sign-in has expired or no longer works, so BigQuery turned the connection down.</p>}
+        {fix.kind === "command" && (
+          <>
+            <p style={{ margin: 0 }}>Run this in Terminal, then come back and press Retry:</p>
+            <div className="signin-cmd">
+              <code>{fix.command}</code>
+              <button
+                className="btn sm"
+                onClick={() => {
+                  void navigator.clipboard?.writeText(fix.command).then(() => setCopied(true));
+                }}
+              >
+                {copied ? "Copied" : "Copy"}
+              </button>
+            </div>
+          </>
+        )}
+        {fix.kind === "edit" && <p style={{ margin: 0 }}>Choose the credentials file again in Edit connection, then Retry.</p>}
+        {fix.kind === "grant" && <p style={{ margin: 0 }}>Chrome asks once per session before dbui may read the credentials file again. Press the button and choose Allow.</p>}
+        <details>
+          <summary>What Google said</summary>
+          <div className="err">{props.message}</div>
+        </details>
+        <div style={{ display: "flex", gap: 8 }}>
+          {fix.kind === "sign-in" ? (
+            <button className="btn primary" onClick={props.onRetry}>
+              Sign in again
+            </button>
+          ) : fix.kind === "grant" ? (
+            <button className="btn primary" onClick={props.onRetry}>
+              Allow file access
+            </button>
+          ) : fix.kind === "paste" ? (
+            <button className="btn primary" onClick={props.onPaste}>
+              Paste a new token
+            </button>
+          ) : (
+            <button className="btn primary" onClick={props.onRetry}>
+              Retry
+            </button>
+          )}
+          <button className="btn" onClick={edit}>
+            Edit connection
+          </button>
+          <button className="btn ghost" onClick={closeThisTab}>
+            Close tab
+          </button>
+        </div>
+      </div>
+    </Centered>
+  );
 }
 
 function Centered({ children }: { children: React.ReactNode }) {
@@ -293,7 +413,9 @@ function Workspace(props: { cfg: SavedConnection; driver: Driver; caps: Capabili
   );
 
   const ctx: ConnCtx = useMemo(() => {
-    const groupIdx = (path: ObjectPath) => path.map((_, i) => i).filter((i) => i < path.length - 1 && nodeTypes.get(pathKey(path.slice(0, i + 1))) === "group");
+    // The driver knows its folders; the tree's node types cover drivers that don't say.
+    const groupIdx = (path: ObjectPath) =>
+      driver.groupIndexes?.(path) ?? path.map((_, i) => i).filter((i) => i < path.length - 1 && nodeTypes.get(pathKey(path.slice(0, i + 1))) === "group");
     return {
       cfg,
       driver,

@@ -104,9 +104,14 @@ export interface ScriptResult {
   summary: ExecuteSummary;
 }
 
-/** Driver.listAllObjects: the objects, and notes on what couldn't be listed (shown under hits). */
+/**
+ * Driver.listAllObjects: the objects, and notes on what couldn't be listed. A driver that can
+ * list millions (BigQuery) returns them `packed` instead (src/core/catalog.ts), built as it goes,
+ * so no full ObjectNode list exists at any point.
+ */
 export interface ObjectCatalog {
-  objects: ObjectNode[];
+  objects?: ObjectNode[];
+  packed?: import("./catalog").PackedCatalog;
   notes?: string[];
 }
 
@@ -156,12 +161,24 @@ export interface Driver {
   listObjects(parent: ObjectPath, signal?: AbortSignal): Promise<ObjectNode[]>;
   describe(path: ObjectPath, signal?: AbortSignal): Promise<TableSchema>;
   /**
+   * Which parts of an object path are tree folders ("tables", "views") rather than SQL names,
+   * so a table's SQL name can be built before the tree has loaded (a favorite, a restored tab).
+   */
+  groupIndexes?(path: ObjectPath): number[];
+  /**
+   * Where the tree starts, when not at the top: BigQuery scoped to one project starts inside it,
+   * so its datasets are the first level. Paths keep the full form.
+   */
+  rootPath?(): ObjectPath;
+  /** Changes when the set of objects listAllObjects covers changes, so a saved list is redone. */
+  catalogScope?(): string;
+  /**
    * Every table and view (and, for BigQuery, dataset) in the database, including branches the
    * sidebar hasn't loaded, for the schema search to filter locally. Paths match listObjects'
    * paths, so a hit opens like a tree node; `meta` says where it lives. Drivers without a
    * catalog to list leave it out.
    */
-  listAllObjects?(signal?: AbortSignal): Promise<ObjectCatalog>;
+  listAllObjects?(signal?: AbortSignal, onProgress?: (partial: import("./catalog").PackedCatalog) => void): Promise<ObjectCatalog>;
   /**
    * Streams result pages. The generator's return value is the summary.
    * Aborting the signal must stop the work on the server, not just the stream.
@@ -185,16 +202,37 @@ export interface SqlDialect {
   literal(value: Cell): string;
 }
 
-/** Drains a driver's execute() into memory. For tests and small results only. */
+/**
+ * Most rows a result grid keeps in the tab. A query without a LIMIT could otherwise stream
+ * millions of rows into the page until Chrome kills it ("Aw, Snap!", out of memory).
+ */
+export const RESULT_ROW_LIMIT = 100_000;
+
+/** The summary message for a result stopped at `limit` rows. */
+export function rowLimitMessage(limit: number): string {
+  return `stopped at the first ${limit.toLocaleString("en-US")} rows; add a LIMIT or narrow the query`;
+}
+
+/**
+ * Drains a driver's execute() into memory. With `maxRows`, stops reading after that many rows
+ * (the driver's generator is closed, which stops the query) and says so in summary.message.
+ */
 export async function collect(
   gen: AsyncGenerator<ResultPage, ExecuteSummary, void>,
-): Promise<{ columns: Column[]; rows: Cell[][]; summary: ExecuteSummary }> {
+  maxRows?: number,
+): Promise<{ columns: Column[]; rows: Cell[][]; summary: ExecuteSummary; truncated?: boolean }> {
+  const started = Date.now();
   let columns: Column[] = [];
   const rows: Cell[][] = [];
   for (;;) {
     const next = await gen.next();
     if (next.done) return { columns, rows, summary: next.value };
     if (next.value.columns) columns = next.value.columns;
-    rows.push(...next.value.rows);
+    for (const r of next.value.rows) rows.push(r);
+    if (maxRows !== undefined && rows.length >= maxRows) {
+      rows.length = maxRows;
+      await gen.return(undefined as never).catch(() => undefined);
+      return { columns, rows, truncated: true, summary: { rowCount: maxRows, ms: Date.now() - started, message: rowLimitMessage(maxRows) } };
+    }
   }
 }

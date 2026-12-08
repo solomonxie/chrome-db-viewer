@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { catalogObjects } from "@core/catalog";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, test, vi } from "vitest";
@@ -231,7 +232,7 @@ test("listAllObjects: system.tables in every database", async () => {
   const { fetch, calls } = stubFetch((_url, body) => new Response(body.startsWith("SELECT version()") ? versionBody : fx("all-tables.jsonl")));
   const driver = createDriver({ fetch, newQueryId: () => "qid-s" });
   await driver.connect(cfg);
-  expect((await driver.listAllObjects!()).objects).toEqual([
+  expect(catalogObjects(await driver.listAllObjects!())).toEqual([
     { path: ["analytics", "events"], name: "events", type: "table", hasChildren: false, meta: "analytics" },
     { path: ["analytics", "events_daily_mv"], name: "events_daily_mv", type: "materialized_view", hasChildren: false, meta: "analytics" },
     { path: ["staging", "events_v"], name: "events_v", type: "view", hasChildren: false, meta: "staging" },

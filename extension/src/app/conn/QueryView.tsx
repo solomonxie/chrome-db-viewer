@@ -4,7 +4,7 @@
 // bound to a named query renders the template first and splits the rendered SQL.
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { collect, type Column, type CostEstimate, type ExecuteSummary } from "@core/types";
+import { collect, RESULT_ROW_LIMIT, type Column, type CostEstimate, type ExecuteSummary } from "@core/types";
 import { DataGrid, type GridCursor } from "../components/DataGrid";
 import { SqlEditor } from "../components/SqlEditor";
 import { Splitter, usePaneWidth } from "../components/Splitter";
@@ -171,7 +171,7 @@ export function QueryView(props: {
         const started = performance.now();
         try {
           const params = stmts[i]!.params;
-          const r = await collect(ctx.driver.execute({ sql, pageSize: 2000, ...(params.length ? { params } : {}) }, ctrl.signal));
+          const r = await collect(ctx.driver.execute({ sql, pageSize: 2000, ...(params.length ? { params } : {}) }, ctrl.signal), RESULT_ROW_LIMIT);
           ctx.addHistory({ sql, ms: r.summary.ms, rows: r.summary.rowCount, source: "editor" });
           return { sql, columns: r.columns, rows: r.rows, summary: r.summary };
         } catch (e) {

@@ -19,7 +19,9 @@ export type GoogleAuthMethod =
   | "service-account"
   | "adc"
   | "impersonate"
-  | "access-token";
+  | "access-token"
+  /** Local dev page only (`vite` serve): tokens from the developer's own gcloud login via the dev server. */
+  | "dev-gcloud";
 
 export const BIGQUERY_SCOPE = "https://www.googleapis.com/auth/bigquery";
 export const CLOUD_PLATFORM_SCOPE = "https://www.googleapis.com/auth/cloud-platform";
@@ -124,6 +126,11 @@ export interface AccessTokenOptions {
   expiresAt?: number;
 }
 
+export interface DevGcloudOptions {
+  /** Dev-server endpoint answering { token, expiresAt }. */
+  url?: string;
+}
+
 export interface MethodOptions {
   "chrome-profile": ChromeProfileOptions;
   "web-auth": WebAuthOptions;
@@ -131,4 +138,5 @@ export interface MethodOptions {
   adc: AdcOptions;
   impersonate: ImpersonateOptions;
   "access-token": AccessTokenOptions;
+  "dev-gcloud": DevGcloudOptions;
 }

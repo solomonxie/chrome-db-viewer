@@ -1,0 +1,9 @@
+[
+  { "case": "expired gcloud login", "method": "adc", "error": { "name": "AuthError", "code": "reauth", "message": "Your gcloud sign-in has expired or was revoked (Google said: Token has been expired or revoked.). Run gcloud auth application-default login in Terminal, then Retry." }, "signIn": true, "fix": { "kind": "command", "command": "gcloud auth application-default login" } },
+  { "case": "Chrome wants a click before reading the file", "method": "adc", "error": { "name": "SecurityError", "message": "Failed to execute 'requestPermission' on 'FileSystemHandle': User activation is required to request permissions." }, "signIn": true, "fix": { "kind": "grant" } },
+  { "case": "gcloud replaced the file", "method": "adc", "error": { "name": "Error", "message": "application_default_credentials.json was moved or replaced on disk. Choose it again in Edit connection." }, "signIn": true, "fix": { "kind": "edit" } },
+  { "case": "pasted token ran out", "method": "access-token", "error": { "name": "AuthError", "code": "expired", "message": "The pasted access token has expired. Paste a new one." }, "signIn": true, "fix": { "kind": "paste" } },
+  { "case": "BigQuery says 401", "method": "web-auth", "error": { "name": "DriverError", "code": "authError", "message": "Request had invalid authentication credentials. Expected OAuth 2 access token." }, "signIn": true, "fix": { "kind": "sign-in" } },
+  { "case": "network down is not a sign-in problem", "method": "adc", "error": { "name": "TypeError", "message": "Failed to fetch" }, "signIn": false },
+  { "case": "missing dataset is not a sign-in problem", "method": "adc", "error": { "name": "DriverError", "code": "notFound", "message": "Not found: Dataset acme-prod:events" }, "signIn": false }
+]

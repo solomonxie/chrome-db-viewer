@@ -1,5 +1,6 @@
 // @vitest-environment node
 // The "duckdb" driver against tests/fixtures/files/shop.duckdb (made with the duckdb CLI).
+import { catalogObjects } from "@core/catalog";
 import { expect, test } from "vitest";
 import { collect, type ConnectionConfig, type Driver } from "../../../src/core/types";
 import { createDriver } from "../../../src/drivers/duckdb";
@@ -129,7 +130,7 @@ test("a file that isn't a DuckDB database fails with a clear message", async () 
 
 test("listAllObjects: tables and views in every schema", async () => {
   const d = await openShop();
-  expect((await d.listAllObjects!()).objects.map((n) => [n.type, n.path.join("."), n.meta])).toEqual([
+  expect(catalogObjects(await d.listAllObjects!()).map((n) => [n.type, n.path.join("."), n.meta])).toEqual([
     ["table", "main.customers", "main"],
     ["table", "main.orders", "main"],
     ["view", "sales.big_orders", "sales"],

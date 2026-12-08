@@ -1,4 +1,4 @@
-// The cell box and peek: a click or arrow key on a cut-off cell shows its whole value (peek); Space, Enter or double-click opens it in a text box over the grid.
+// The cell box and peek: an arrow key onto a cut-off cell shows its whole value (peek), a click doesn't; Space, Enter or double-click opens it in a text box over the grid.
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { act, useState } from "react";
@@ -111,13 +111,17 @@ test("in an editable grid, a long value is edited in the box and ⌘↵ saves it
   expect($<HTMLInputElement>(".vgrid .c input")!.value).toBe("short");
 });
 
-test("a single click on a cut-off cell shows the whole value; short values show nothing", async () => {
+test("a single click on a cut-off cell only selects it; an arrow key onto it shows the whole value", async () => {
   await mount();
   const grid = $<HTMLElement>(".gridwrap")!;
   await act(async () => {
     cell(1, 1).dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
     grid.focus();
   });
+  expect(cell(1, 1).classList.contains("cur")).toBe(true);
+  expect($(".cellpeek")).toBeNull();
+  await key(grid, "ArrowUp");
+  await key(grid, "ArrowDown");
   expect($(".cellpeek-text")!.textContent).toBe(DATA.rows[1]![1]);
   expect($(".cellpeek-foot")!.textContent).toContain("90 chars");
   await act(async () => void cell(0, 1).dispatchEvent(new MouseEvent("mousedown", { bubbles: true })));

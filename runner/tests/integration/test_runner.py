@@ -193,6 +193,13 @@ def test_pg_list_objects(pg):
 
     groups = pg.call("listObjects", parent=["shop"])["nodes"]
     assert [g["path"] for g in groups][:2] == [["shop", "tables"], ["shop", "views"]]
+    # Each group row carries its count; an empty one has nothing to open.
+    assert [(g["name"], g["meta"], g["hasChildren"]) for g in groups] == [
+        ("tables", "3", True),
+        ("views", "1", True),
+        ("materialized views", "0", False),
+        ("functions", "1", True),
+    ]
 
     tables = pg.call("listObjects", parent=["shop", "tables"])["nodes"]
     assert [t["name"] for t in tables] == ["customers", "events", "orders"]

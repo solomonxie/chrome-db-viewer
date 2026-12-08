@@ -298,6 +298,17 @@ body.resizing { cursor: col-resize; user-select: none; }
 .node .star.on svg { fill: currentColor; }
 .node .star .ico { width: 13px; height: 13px; }
 .favorites { display: flex; flex-direction: column; padding-bottom: 6px; margin-bottom: 4px; border-bottom: 1px solid var(--line-soft); }
+.found .found-group { margin-bottom: 4px; }
+/* Results for the text before a search still running: dimmed until the new ones arrive. */
+.found.stale .found-group { opacity: 0.45; }
+.found .found-headrow { display: flex; align-items: center; padding-right: 6px; }
+.found .found-head { display: block; flex: 1; min-width: 0; padding: 6px 8px 2px; font-size: 11.5px; line-height: 1.35; color: var(--accent-text, var(--accent)); overflow-wrap: anywhere; word-break: break-all; cursor: default; }
+.found .found-parent { color: var(--faint); }
+.found .found-parent mark { color: var(--fg); }
+.found .found-name { font-weight: 600; }
+.found .found-group .node { height: auto; min-height: var(--row-h, 26px); align-items: flex-start; padding-top: 3px; padding-bottom: 3px; }
+.found .found-group .node .nm { white-space: normal; overflow-wrap: anywhere; word-break: break-all; overflow: visible; text-overflow: clip; }
+.found .found-group .node .star { align-self: center; }
 .found .loc { margin-left: auto; padding-left: 8px; color: var(--faint); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 45%; }
 .found .catalog-foot { display: flex; align-items: center; gap: 8px; margin: 6px 8px 8px; font-size: 11px; }
 .found .catalog-foot .muted { flex: 1; min-width: 0; color: var(--faint); }
@@ -326,6 +337,9 @@ body.resizing { cursor: col-resize; user-select: none; }
 .sentsql { display: flex; align-items: center; gap: 8px; padding: 3px 8px 3px 10px; border-bottom: 1px solid var(--line-soft); background: var(--surface-2); flex: none; min-width: 0; }
 .sentsql-label { font-size: 10.5px; font-weight: 700; letter-spacing: .07em; color: var(--faint); flex: none; }
 .sentsql-code { flex: 1; min-width: 0; font-family: var(--font-mono); font-size: 12px; color: var(--muted); white-space: nowrap; overflow-x: auto; padding: 4px 0; user-select: text; scrollbar-width: none; }
+.sentsql.editing { align-items: flex-start; }
+.sentsql-edit { flex: 1; min-width: 0; font-family: var(--font-mono); font-size: 12px; color: var(--fg); background: var(--surface); border: 1px solid var(--line); border-radius: 5px; padding: 4px 6px; resize: vertical; }
+.sentsql.editing .sentsql-label { padding-top: 6px; }
 .sentsql .btn { flex: none; min-height: 24px; padding: 0 8px; font-size: 12px; }
 .hint { color: var(--faint); font-size: 12px; display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
 .frows { display: flex; flex-direction: column; gap: 6px; padding: 8px; border-bottom: 1px solid var(--line-soft); background: var(--surface-2); flex: none; }
@@ -599,7 +613,7 @@ table.plain td.mono { font-family: var(--font-mono); font-size: 12.5px; }
 .vp-rows { display: grid; grid-template-columns: max-content max-content minmax(0, 1fr); gap: 4px 14px; padding: 8px 12px; font-size: 13px; max-height: 320px; overflow: auto; }
 .vp-row { display: contents; }
 .vp-val { white-space: pre-wrap; word-break: break-all; }
-.vp-val .link { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; font: inherit; font-family: var(--font-ui); }
+.vp-val .link { background: none; border: 0; padding: 0; color: var(--accent-text, var(--accent)); cursor: pointer; font: inherit; font-family: var(--font-ui); }
 .cd-sql { margin: 0; padding: 12px; overflow: auto; max-height: 420px; font-size: 13.5px; white-space: pre-wrap; }
 .cd-vars, .cd-tests { padding: 12px; overflow: auto; max-height: 420px; display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
 .cd-tests .pass { color: var(--add-fg); }
@@ -788,3 +802,50 @@ button.wf-tag:hover { text-decoration: underline; }
 .wf-page > p { margin: 0; }
 .wf-page section { padding: 6px 4px; gap: 0; }
 .wf-page .wf-list { overflow: visible; padding: 0 2px 6px; }
+
+/* Settings › Connections: the order list (drag a row or use its arrows). */
+.conn-order { display: flex; flex-direction: column; gap: 8px; }
+.conn-order [role="list"] { display: flex; flex-direction: column; border: 1px solid var(--line-soft); border-radius: 8px; overflow: hidden; }
+.conn-order-group { font-size: 11px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); padding: 6px 12px 4px; background: var(--surface-3); }
+.conn-order-row { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto auto auto auto; gap: 10px; align-items: center; padding: 6px 8px 6px 10px; border-top: 1px solid var(--line-soft); font-size: 14px; cursor: grab; background: var(--surface-2); }
+.conn-order-group + .conn-order-row, .conn-order [role="list"] > .conn-order-row:first-child { border-top: 0; }
+.conn-order-row.dragging { opacity: .4; }
+.conn-order-row.drop { box-shadow: inset 0 2px 0 var(--accent); }
+.conn-order-grip { color: var(--faint, var(--muted)); font-size: 12px; letter-spacing: -2px; user-select: none; }
+.conn-order-name { display: flex; flex-direction: column; min-width: 0; }
+.conn-order-name b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.conn-order-name small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ico.flip { transform: rotate(180deg); }
+
+/* Connection lists: a group header carries its engine's badge; read-only is a lock, not a word. */
+.conn-group-head { display: flex; align-items: center; gap: 6px; }
+.engine.xs { width: 16px; height: 16px; min-width: 16px; border-radius: 4px; font-size: 8px; }
+.engine.xs svg { width: 11px; height: 11px; }
+.romark { display: inline-flex; color: var(--faint); flex: none; }
+.romark .ico { width: 13px; height: 13px; }
+
+/* Connection tab: a connect that takes long, and a sign-in that needs renewing. */
+.connect-slow { text-align: center; max-width: 460px; display: flex; flex-direction: column; gap: 8px; }
+.connect-slow p { margin: 0; }
+.signin-card { width: min(520px, 100%); display: flex; flex-direction: column; gap: 12px; padding: 20px; border: 1px solid var(--line-soft); border-radius: 10px; background: var(--surface-2); color: var(--fg); }
+.signin-card summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+.signin-card details .err { margin-top: 6px; }
+.signin-cmd { display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 10px; border-radius: 6px; background: var(--surface-3); }
+.signin-cmd code { flex: 1; font-size: 13px; user-select: all; }
+
+/* column header menu → Value counts */
+.colstats { position: fixed; z-index: 41; width: 340px; max-height: 420px; display: flex; flex-direction: column; background: var(--elev); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--shadow); padding: 6px; font-size: 13px; }
+.colstats-head { display: flex; align-items: center; justify-content: space-between; padding: 2px 4px 4px 6px; }
+.colstats-head b { font-family: var(--font-mono); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.colstats-note { margin: 2px 6px 4px; font-size: 12px; }
+.colstats-note.err { color: var(--danger, #e5534b); }
+.colstats-list { overflow: auto; min-height: 0; display: flex; flex-direction: column; }
+.colstats-row { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto 44px; gap: 10px; align-items: center; min-height: 26px; padding: 0 8px; border: 0; background: none; text-align: left; border-radius: 5px; font: inherit; color: inherit; }
+button.colstats-row { cursor: pointer; }
+button.colstats-row:hover { background: var(--hover); }
+.colstats-bar { position: absolute; left: 0; top: 3px; bottom: 3px; background: color-mix(in srgb, var(--accent) 16%, transparent); border-radius: 4px; pointer-events: none; }
+.colstats-val { position: relative; font-family: var(--font-mono); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.colstats-n { position: relative; font-variant-numeric: tabular-nums; }
+.colstats-pct { position: relative; color: var(--faint); font-size: 11.5px; text-align: right; font-variant-numeric: tabular-nums; }
+.colstats-actions { display: inline-flex; align-items: center; gap: 2px; }
+.ico.spin { animation: spin 0.8s linear infinite; } @keyframes spin { to { transform: rotate(360deg); } }

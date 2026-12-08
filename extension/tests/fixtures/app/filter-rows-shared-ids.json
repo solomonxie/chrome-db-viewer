@@ -1,0 +1,11 @@
+{
+  "columns": [
+    { "name": "export_type", "type": "text", "nullable": true },
+    { "name": "partner_name", "type": "text", "nullable": true }
+  ],
+  "rows": [
+    { "id": 1, "enabled": false, "column": "export_type", "op": "is_not_null", "value": "" },
+    { "id": 2, "enabled": false, "column": "export_type", "op": "=", "value": "SCHEDULED" },
+    { "id": 1, "enabled": true, "column": "partner_name", "op": "is_not_null", "value": "" }
+  ]
+}

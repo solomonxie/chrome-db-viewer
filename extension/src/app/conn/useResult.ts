@@ -1,7 +1,9 @@
 // Runs a statement through driver.execute, collecting streamed pages, with AbortController.
+// Stops at RESULT_ROW_LIMIT rows (closing the driver's stream stops the query), so a query
+// without a LIMIT can't fill the tab's memory.
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Cell, Column, Driver, ExecuteSummary } from "@core/types";
+import { RESULT_ROW_LIMIT, rowLimitMessage, type Cell, type Column, type Driver, type ExecuteSummary } from "@core/types";
 
 export interface ResultState {
   columns: Column[];
@@ -23,7 +25,8 @@ export function useResult(driver: Driver, onDone?: (r: { sql: string; ms?: numbe
   doneRef.current = onDone;
 
   const run = useCallback(
-    async (sql: string, opts: { pageSize?: number; keepRows?: boolean; params?: Cell[] } = {}) => {
+    async (sql: string, opts: { pageSize?: number; keepRows?: boolean; params?: Cell[]; maxRows?: number } = {}) => {
+      const maxRows = opts.maxRows ?? RESULT_ROW_LIMIT;
       ac.current?.abort();
       const ctrl = new AbortController();
       ac.current = ctrl;
@@ -38,7 +41,7 @@ export function useResult(driver: Driver, onDone?: (r: { sql: string; ms?: numbe
         ...(opts.keepRows ? {} : { rows: [], columns: [] }),
       }));
       let columns: Column[] = [];
-      let rows: Cell[][] = [];
+      const rows: Cell[][] = [];
       let lastFlush = 0;
       try {
         const gen = driver.execute({ sql, pageSize: opts.pageSize ?? 2000, ...(opts.params?.length ? { params: opts.params } : {}) }, ctrl.signal);
@@ -51,12 +54,21 @@ export function useResult(driver: Driver, onDone?: (r: { sql: string; ms?: numbe
             return;
           }
           if (next.value.columns) columns = next.value.columns;
-          rows = rows.concat(next.value.rows);
+          // push, not concat: concat copied every row on each page.
+          for (const r of next.value.rows) rows.push(r);
+          if (rows.length >= maxRows) {
+            rows.length = maxRows;
+            await gen.return(undefined as never).catch(() => undefined);
+            const summary: ExecuteSummary = { rowCount: maxRows, ms: performance.now() - started, message: rowLimitMessage(maxRows) };
+            setState((s) => ({ ...s, columns, rows, running: false, summary }));
+            doneRef.current?.({ sql, ms: summary.ms, rows: maxRows });
+            return;
+          }
           // Repaint at most every 100 ms while streaming.
           const now = performance.now();
           if (now - lastFlush > 100) {
             lastFlush = now;
-            const snapshot = rows;
+            const snapshot = rows.slice();
             const cols = columns;
             setState((s) => ({ ...s, columns: cols, rows: snapshot }));
           }

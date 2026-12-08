@@ -203,6 +203,11 @@ async function hello(port: RunnerPort, driver?: string, signal?: AbortSignal): P
 // ---- driver -----------------------------------------------------------------------------
 
 export class RunnerDriver implements Driver {
+  /** Postgres paths are [schema, group, name]. */
+  groupIndexes(path: ObjectPath): number[] {
+    return this.driverId === "postgres" && path.length >= 3 ? [1] : [];
+  }
+
   private port: RunnerPort | null = null;
   private driverId: RunnerDriverId;
   /** Redis key → type, from describe() or a TYPE lookup during apply(). */

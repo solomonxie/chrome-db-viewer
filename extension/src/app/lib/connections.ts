@@ -8,10 +8,11 @@ import * as db from "../store/db";
 import { copySecret, forgetSecret, readSecret, type SecretMode } from "../store/secrets";
 import { moveToTrash } from "../store/trash";
 import { forgetSchemaCache } from "../store/schemaCache";
-import { forgetSchemaCatalog } from "../store/schemaCatalog";
+import { forgetCatalog } from "../store/catalogClient";
 import { ENGINE } from "./format";
 import { openConnectionTab } from "./route";
 import { loadShowDemo } from "./demoSetting";
+import { devConnections, isDevConnectionId } from "./devConnections";
 
 export type { SavedConnection } from "../store/db";
 
@@ -22,7 +23,10 @@ export async function listConnections(): Promise<db.SavedConnection[]> {
   } catch {
     /* IndexedDB unavailable (tests, private mode) */
   }
-  const saved = rows.filter((r) => r.id !== DEMO_CONNECTION_ID);
+  // A dev connection's order, favorites and last use live in IndexedDB on top of the file's settings.
+  const local = new Map(rows.filter((r) => isDevConnectionId(r.id)).map((r) => [r.id, r]));
+  const dev = (await devConnections()).map((c) => withLocal(c, local.get(c.id)));
+  const saved = [...rows.filter((r) => r.id !== DEMO_CONNECTION_ID && !isDevConnectionId(r.id)), ...dev];
   // Settings → Connections can hide the demo; a #c_demo link still opens it (loadConnection).
   if (!(await loadShowDemo())) return saved;
   const demo: db.SavedConnection = { ...DEMO_CONNECTION, group: "Demo", createdAt: 0 };
@@ -31,7 +35,16 @@ export async function listConnections(): Promise<db.SavedConnection[]> {
 
 export async function loadConnection(id: string): Promise<db.SavedConnection | undefined> {
   if (id === DEMO_CONNECTION_ID) return { ...DEMO_CONNECTION, group: "Demo", createdAt: 0 };
+  if (isDevConnectionId(id)) {
+    const dev = (await devConnections()).find((c) => c.id === id);
+    const local = await db.get("connections", id).catch(() => undefined);
+    return dev ? withLocal(dev, local) : undefined;
+  }
   return db.get("connections", id);
+}
+
+function withLocal(dev: db.SavedConnection, local: db.SavedConnection | undefined): db.SavedConnection {
+  return { ...dev, favorites: local?.favorites, lastUsedAt: local?.lastUsedAt, order: local?.order };
 }
 
 export async function saveConnection(cfg: db.SavedConnection): Promise<void> {
@@ -49,11 +62,45 @@ export async function openConnection(c: db.SavedConnection): Promise<void> {
   if (!isDemo(c)) await saveConnection({ ...c, lastUsedAt: Date.now() }).catch(() => {});
 }
 
-/** Sort order shared by the popup and the pickers: ungrouped first, named groups A-Z, Demo last. */
+/** Order inside a group, shared by the popup, the pickers and Settings: the order set in
+ *  Settings › Connections, then (never ordered) oldest first, then name. */
+export function compareConnections(a: db.SavedConnection, b: db.SavedConnection): number {
+  const oa = a.order ?? Infinity;
+  const ob = b.order ?? Infinity;
+  if (oa !== ob) return oa < ob ? -1 : 1;
+  return (a.createdAt ?? 0) - (b.createdAt ?? 0) || a.name.localeCompare(b.name);
+}
+
+/**
+ * Moves a connection to place `to` (0-based) in its group and saves the group's new order
+ * (0, 1, 2 … for every connection in it, so never-ordered ones get a place too). Returns the
+ * list with the moved group updated, or null when nothing changes.
+ */
+export async function moveConnection(all: db.SavedConnection[], id: string, to: number): Promise<db.SavedConnection[] | null> {
+  const c = all.find((x) => x.id === id);
+  if (!c || isDemo(c)) return null;
+  const group = all.filter((x) => listGroupOf(x) === listGroupOf(c) && !isDemo(x)).sort(compareConnections);
+  const from = group.findIndex((x) => x.id === id);
+  const at = Math.max(0, Math.min(group.length - 1, to));
+  if (at === from) return null;
+  group.splice(from, 1);
+  group.splice(at, 0, c);
+  const changed = group.map((x, k) => ({ ...x, order: k }));
+  for (const x of changed) if (x.order !== all.find((y) => y.id === x.id)?.order) await saveConnection(x);
+  const byId = new Map(changed.map((x) => [x.id, x]));
+  return all.map((x) => byId.get(x.id) ?? x);
+}
+
+/** The group a connection is listed under: its own group, else its engine ("PostgreSQL",
+ *  "BigQuery" …), so connections of one engine sit together. */
+export function listGroupOf(c: db.SavedConnection): string {
+  if (isDemo(c)) return "Demo";
+  return c.group?.trim() || (ENGINE[c.driver]?.name ?? c.driver);
+}
+
+/** Group order shared by the popup, the pickers and Settings: A-Z, Demo last. */
 export function compareGroups(a: string, b: string): number {
   if (a === b) return 0;
-  if (a === "") return -1;
-  if (b === "") return 1;
   if (a === "Demo") return 1;
   if (b === "Demo") return -1;
   return a.localeCompare(b);
@@ -83,7 +130,7 @@ export async function deleteConnection(id: string): Promise<void> {
   // The copy in the Trash keeps the values; the live refs go, as a deleted connection's would.
   for (const ref of connectionSecretRefs(c)) await forgetSecret(ref);
   await forgetSchemaCache(id);
-  await forgetSchemaCatalog(id);
+  await forgetCatalog(id);
 }
 
 /**
@@ -116,6 +163,7 @@ export async function duplicateConnection(c: db.SavedConnection): Promise<{ copy
     secretRef: c.secretRef ? (rename(c.secretRef) as string) : undefined,
     createdAt: Date.now(),
     lastUsedAt: undefined,
+    order: c.order === undefined ? undefined : c.order + 0.5,
     favorites: undefined,
   };
   let missingSecret = false;
@@ -132,6 +180,7 @@ export function exportConnection(c: db.SavedConnection): void {
   const rest: Partial<db.SavedConnection> = { ...c };
   delete rest.secretRef;
   delete rest.lastUsedAt;
+  delete rest.order;
   delete rest.favorites;
   const blob = new Blob([JSON.stringify({ dbui: "connection", version: 1, connection: rest }, null, 2)], { type: "application/json" });
   const a = document.createElement("a");
@@ -175,7 +224,7 @@ export function connectionSubtitle(cfg: ConnectionConfig): string {
   const s = (k: string) => (typeof o[k] === "string" || typeof o[k] === "number" ? String(o[k]) : "");
   switch (cfg.driver) {
     case "bigquery":
-      return [s("project"), s("dataset")].filter(Boolean).join(" : ") || "No project set";
+      return [s("projectId") || s("project"), s("dataset")].filter(Boolean).join(" : ") || "No project set";
     case "clickhouse":
       return [s("url").replace(/^https?:\/\//, ""), s("database")].filter(Boolean).join(" : ");
     case "duckdb":

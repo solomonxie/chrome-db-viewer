@@ -1,9 +1,10 @@
-// Virtualised DOM grid: renders only the visible rows. Sticky header with sort, resizable
+// Virtualised DOM grid: renders only the visible rows. Sticky header whose click opens a column
+// menu (sort A→Z / Z→A, filter this column, value counts, copy name; ⇧-click adds a sort), resizable
 // columns (double-click a header edge to fit), row numbers, row selection, cell cursor,
 // in-place editing, FK arrows and an open-link button on http(s) URLs. Arrow keys, Home/End and
 // PageUp/PageDown move the cell cursor. When the cursor's value doesn't fit its cell, a peek
-// (CellPeek) shows the whole value over the cell, so a click or an arrow key is enough to read
-// it; it takes no focus or clicks, so the keys keep moving. Space, Enter or a double-click opens
+// (CellPeek) shows the whole value over the cell when an arrow key lands on it (not on a click);
+// it takes no focus or clicks, so the keys keep moving. Space, Enter or a double-click opens
 // the cell box (CellBox): the value in a scrollable text box with a caret and partial selection,
 // pretty-printed JSON and Copy. In an editable grid, long or multi-line values are edited in the
 // same box.
@@ -14,6 +15,8 @@ import { cellText, linkOf } from "../lib/format";
 import { isJsonType, isNumericType } from "../lib/coltypes";
 import type { SortSpec } from "../lib/filters";
 import { Icon } from "./Icon";
+import { ContextMenu, type MenuItem } from "./ui";
+import { ColumnStats, countValues, type ColumnCounts, type ColumnStatsSource } from "./ColumnStats";
 
 // Keep in sync with --row-h / --head-h, which are set on .vgrid from these.
 const ROW_H = 32;
@@ -33,7 +36,16 @@ export interface DataGridProps {
   rowStatus?: (row: number) => "add" | "del" | null;
   cellEdited?: (row: number, col: number) => boolean;
   sort?: SortSpec[];
+  /** ⇧-click on a header: add this column to the sort, or flip it. */
   onSort?: (column: string, additive: boolean) => void;
+  /** Header menu Sort A→Z / Z→A / Clear sort: sort by this column only (null: no sort on it). */
+  onSetSort?: (column: string, dir: "asc" | "desc" | null) => void;
+  /** Header menu "Filter this column…": open the filter for it. */
+  onFilterColumn?: (column: string) => void;
+  /** A click on a value in the value counts: filter by it. */
+  onFilterValue?: (column: string, value: Cell) => void;
+  /** Counts a column in the database; without it the value counts cover the loaded rows. */
+  columnStats?: ColumnStatsSource;
   selection: Set<number>;
   onSelection: (sel: Set<number>, cursor: GridCursor) => void;
   cursor: GridCursor | null;
@@ -65,8 +77,14 @@ export const DataGrid = memo(function DataGrid(p: DataGridProps) {
   const [box, setBox] = useState<{ row: number; col: number; edit: boolean } | null>(null);
   const anchor = useRef<number | null>(null);
   const [focused, setFocused] = useState(false);
-  // Esc hides the peek until the cursor moves.
+  // Esc, or a click on the cell, hides the peek until the cursor moves by key.
   const [peekOff, setPeekOff] = useState<string | null>(null);
+  const [colMenu, setColMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
+  const [stats, setStats] = useState<{ col: number; x: number; y: number } | null>(null);
+  // Value counts by column, kept until the data set (resetKey), the counting source (a new
+  // filter) or the table's reload changes.
+  const countsCache = useRef(new Map<string, ColumnCounts>());
+  useEffect(() => countsCache.current.clear(), [p.resetKey, p.columnStats]);
 
   const colKey = p.columns.map((c) => c.name).join("\u0000") + "|" + (p.resetKey ?? "");
   useEffect(() => {
@@ -234,6 +252,7 @@ export const DataGrid = memo(function DataGrid(p: DataGridProps) {
     }
     if (next && p.rowCount > 0) {
       e.preventDefault();
+      setPeekOff(null);
       if (e.shiftKey && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
         select(next.row, next.col, { shiftKey: true, metaKey: false, ctrlKey: false });
       } else if (next.row !== cur.row || !p.cursor) {
@@ -263,14 +282,59 @@ export const DataGrid = memo(function DataGrid(p: DataGridProps) {
   };
 
   /** Widens (or narrows) a column to its longest value among the first rows, capped at 900px. */
-  const fitColumn = (e: RMouseEvent, col: number) => {
-    e.stopPropagation();
+  const fitColumn = (e: RMouseEvent | null, col: number) => {
+    e?.stopPropagation();
     const c = p.columns[col]!;
     let longest = c.name.length + c.type.length + 2;
     for (let r = 0; r < Math.min(p.rowCount, 1000); r++) longest = Math.max(longest, Math.min(200, cellText(p.value(r, col)).length));
     const w = Math.min(900, Math.max(60, Math.round(longest * 7.6) + 34));
     setWidths((ws) => ws.map((x, i) => (i === col ? w : x)));
   };
+
+  /** Sort labels that read naturally for the column's type. */
+  const sortLabels = (type: string): [string, string] => {
+    const t = type.toLowerCase();
+    if (isNumericType(t)) return ["Sort 1 → 9", "Sort 9 → 1"];
+    if (/time|date/.test(t)) return ["Sort oldest first", "Sort newest first"];
+    if (/bool/.test(t)) return ["Sort false first", "Sort true first"];
+    return ["Sort A → Z", "Sort Z → A"];
+  };
+
+  const headerItems = (i: number, r: DOMRect): MenuItem[] => {
+    const c = p.columns[i]!;
+    const cur = p.sort?.find((s) => s.column === c.name)?.dir;
+    const [asc, desc] = sortLabels(c.type);
+    const items: MenuItem[] = [];
+    if (p.onSetSort) {
+      items.push(
+        { label: asc, hint: cur === "asc" ? "✓" : undefined, onClick: () => p.onSetSort!(c.name, "asc") },
+        { label: desc, hint: cur === "desc" ? "✓" : undefined, onClick: () => p.onSetSort!(c.name, "desc") },
+      );
+      if (cur) items.push({ label: "Clear sort", onClick: () => p.onSetSort!(c.name, null) });
+      items.push({ separator: true, label: "" });
+    }
+    if (p.onFilterColumn) items.push({ label: "Filter this column…", onClick: () => p.onFilterColumn!(c.name) });
+    items.push(
+      { label: "Value counts", hint: p.columnStats ? undefined : "loaded rows", onClick: () => setStats({ col: i, x: r.left, y: r.bottom + 2 }) },
+      { separator: true, label: "" },
+      { label: "Copy column name", onClick: () => void navigator.clipboard?.writeText(c.name) },
+      { label: "Fit width", onClick: () => fitColumn(null, i) },
+    );
+    return items;
+  };
+
+  const closeStats = useCallback(() => setStats(null), []);
+  const statsCol = stats ? p.columns[stats.col]?.name : undefined;
+  const statsLoader = useCallback(
+    (signal: AbortSignal) => {
+      const col = p.columns.findIndex((c) => c.name === statsCol);
+      if (p.columnStats && statsCol) return p.columnStats(statsCol, signal);
+      return Promise.resolve(countValues(p.rowCount, (r) => p.value(r, col)));
+    },
+    // Counted once per opening; later row changes don't recount under the user's eyes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [statsCol],
+  );
 
   const sortOf = (name: string) => {
     const i = p.sort?.findIndex((s) => s.column === name) ?? -1;
@@ -306,7 +370,10 @@ export const DataGrid = memo(function DataGrid(p: DataGridProps) {
               p.onSelection(p.selection, { row: r, col: c });
               return;
             }
-            if (!isEditing) select(r, c, e);
+            if (isEditing) return;
+            // A click only selects; the peek is for the keyboard, a double-click opens the box.
+            setPeekOff(`${r}:${c}`);
+            select(r, c, e);
           }}
           onDoubleClick={() => activate(r, c)}
           onContextMenu={(e) => {
@@ -413,8 +480,13 @@ export const DataGrid = memo(function DataGrid(p: DataGridProps) {
                 key={c.name + i}
                 className={"hc" + (p.highlightColumn && p.cursor?.col === i ? " cur" : "")}
                 style={{ width: widths[i] }}
-                onClick={(e) => p.onSort?.(c.name, e.shiftKey)}
-                title={`${c.name} ${c.type}${c.primaryKey ? " · primary key" : ""}${c.references ? " → " + c.references : ""}\nClick to sort, ⇧-click to add a sort`}
+                onClick={(e) => {
+                  if (e.shiftKey && p.onSort) return p.onSort(c.name, true);
+                  const r = e.currentTarget.getBoundingClientRect();
+                  setColMenu({ x: r.left, y: r.bottom + 2, items: headerItems(i, r) });
+                }}
+                title={`${c.name} ${c.type}${c.primaryKey ? " · primary key" : ""}${c.references ? " → " + c.references : ""}\nClick for sort, filter and value counts${p.onSort ? "; ⇧-click to add a sort" : ""}`}
+                aria-haspopup="menu"
                 role="columnheader"
                 aria-sort={s ? (s.dir === "asc" ? "ascending" : "descending") : undefined}
               >
@@ -433,6 +505,20 @@ export const DataGrid = memo(function DataGrid(p: DataGridProps) {
           })}
         </div>
         {rows}
+        {colMenu && <ContextMenu {...colMenu} onClose={() => setColMenu(null)} />}
+        {stats && p.columns[stats.col] && (
+          <ColumnStats
+            key={stats.col}
+            column={p.columns[stats.col]!.name}
+            x={stats.x}
+            y={stats.y}
+            load={statsLoader}
+            cached={countsCache.current.get(p.columns[stats.col]!.name)}
+            onCounted={(c) => countsCache.current.set(p.columns[stats.col]!.name, c)}
+            onFilterValue={p.onFilterValue ? (v) => p.onFilterValue!(p.columns[stats.col]!.name, v) : undefined}
+            onClose={closeStats}
+          />
+        )}
         {focused && !box && !editing && p.cursor && p.cursor.row < p.rowCount && p.columns[p.cursor.col] && peekOff !== `${p.cursor.row}:${p.cursor.col}` && (() => {
           const { row, col } = p.cursor;
           const v = p.value(row, col);

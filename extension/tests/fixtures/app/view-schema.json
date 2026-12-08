@@ -1,0 +1,13 @@
+{
+  "view": {
+    "path": ["acme-warehouse", "web_v2__attribution", "annotated_visits_v"],
+    "columns": [{ "name": "visit_id", "type": "STRING", "nullable": true }],
+    "indexes": [],
+    "ddl": "SELECT visit_id, channel\nFROM `acme-warehouse.web_v2__attribution.mart__fact__annotated_visits`\nWHERE channel IS NOT NULL"
+  },
+  "noDdl": {
+    "path": ["acme-warehouse", "web_v2__attribution", "old_v"],
+    "columns": [{ "name": "id", "type": "INT64", "nullable": true }],
+    "indexes": []
+  }
+}

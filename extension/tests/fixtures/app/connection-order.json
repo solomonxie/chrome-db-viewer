@@ -1,0 +1,7 @@
+[
+  { "id": "pg_billing", "name": "Billing", "driver": "postgres", "env": "production", "readOnly": true, "group": "Shop", "createdAt": 1760000000000, "lastUsedAt": 1762000000000, "order": 2, "options": { "host": "billing.db.internal", "port": 5432, "database": "billing", "secretMode": "session" } },
+  { "id": "pg_orders", "name": "Orders", "driver": "postgres", "env": "production", "readOnly": true, "group": "Shop", "createdAt": 1760000000000, "lastUsedAt": 1761000000000, "order": 0, "options": { "host": "orders.db.internal", "port": 5432, "database": "orders", "secretMode": "session" } },
+  { "id": "ch_events", "name": "Events", "driver": "clickhouse", "env": "staging", "readOnly": false, "group": "Shop", "createdAt": 1760000000000, "order": 1, "options": { "url": "https://ch.example.test:8443", "database": "events", "protocol": "http", "secretMode": "session" } },
+  { "id": "pg_new", "name": "Added later", "driver": "postgres", "env": "local", "readOnly": false, "group": "Shop", "createdAt": 1763000000000, "lastUsedAt": 1763500000000, "options": { "host": "localhost", "port": 5432, "database": "app", "secretMode": "session" } },
+  { "id": "pg_local", "name": "Local", "driver": "postgres", "env": "local", "readOnly": false, "createdAt": 1760000000000, "options": { "host": "localhost", "port": 5432, "database": "app", "secretMode": "session" } }
+]
